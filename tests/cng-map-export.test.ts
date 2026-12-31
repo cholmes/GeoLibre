@@ -1,0 +1,475 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  createEmptyProject,
+  DEFAULT_LAYER_STYLE,
+  type GeoLibreLayer,
+  type GeoLibreProject,
+} from "../packages/core/src";
+import {
+  exportCngMap,
+  unpublishableLayers,
+  type CngExportNote,
+} from "../packages/plugins/src/cng-map-export";
+import { importCngMap } from "../packages/plugins/src/cng-map-import";
+
+function sample(name: string): string {
+  return readFileSync(
+    fileURLToPath(new URL(`./helpers/cng-map-samples/${name}.map.json`, import.meta.url)),
+    "utf8",
+  );
+}
+
+function layer(
+  overrides: Partial<GeoLibreLayer> & Pick<GeoLibreLayer, "id" | "type">,
+): GeoLibreLayer {
+  return {
+    name: overrides.id,
+    source: {},
+    visible: true,
+    opacity: 1,
+    style: { ...DEFAULT_LAYER_STYLE },
+    metadata: {},
+    ...overrides,
+  } as GeoLibreLayer;
+}
+
+function project(overrides: Partial<GeoLibreProject> = {}): GeoLibreProject {
+  return { ...createEmptyProject("Test map"), ...overrides };
+}
+
+function noteFor(notes: CngExportNote[], field: string): CngExportNote | undefined {
+  return notes.find((note) => note.field === field);
+}
+
+describe("Cloud-Native Map export", () => {
+  it("writes a valid document skeleton with the geolibre extension declared", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "a",
+            type: "geojson",
+            source: { type: "geojson", url: "https://e.com/a.geojson" },
+          }),
+        ],
+      }),
+      { id: "test-map", updated: "2026-12-31T00:00:00Z" },
+    );
+
+    assert.equal(document.type, "Map");
+    assert.equal(document.map_version, "0.1.0");
+    assert.equal(document.title, "Test map");
+    assert.equal(document.id, "test-map");
+    assert.equal(document.updated, "2026-12-31T00:00:00Z");
+    assert.deepEqual(document.extensions, [
+      "https://cholmes.github.io/cng-map-spec/extensions/geolibre/v0.1.0/schema.json",
+    ]);
+    // Required whenever any other `geolibre:` key is present, so GeoLibre can
+    // run its own migrations on the verbatim payloads.
+    assert.equal(document["geolibre:version"], createEmptyProject("x").version);
+    // A fork must never carry its parent's picture as its own.
+    assert.equal(document.thumbnail, undefined);
+  });
+
+  it("writes the basemap as a maplibre-style layer and omits an offline sentinel", () => {
+    const styled = exportCngMap(
+      project({ basemapStyleUrl: "https://tiles.example.com/style.json", basemapOpacity: 0.8 }),
+    );
+    assert.deepEqual(styled.document.basemap?.source, {
+      type: "maplibre-style",
+      href: "https://tiles.example.com/style.json",
+    });
+    assert.equal(styled.document.basemap?.opacity, 0.8);
+
+    // A blank background is no basemap, and a `geolibre://` sentinel names an
+    // offline archive nothing else can resolve.
+    assert.equal(exportCngMap(project({ basemapStyleUrl: "" })).document.basemap, undefined);
+    assert.equal(
+      exportCngMap(project({ basemapStyleUrl: "geolibre://basemap/offline" })).document.basemap,
+      undefined,
+    );
+  });
+
+  it("writes view.bbox when the project has one, else center and zoom", () => {
+    const boxed = exportCngMap(
+      project({ mapView: { center: [1, 2], zoom: 5, bearing: 0, pitch: 0, bbox: [0, 0, 2, 2] } }),
+    );
+    assert.deepEqual(boxed.document.view, { bbox: [0, 0, 2, 2] });
+
+    const camera = exportCngMap(
+      project({ mapView: { center: [1, 2], zoom: 5, bearing: 45, pitch: 30 } }),
+    );
+    assert.deepEqual(camera.document.view, { center: [1, 2], zoom: 5, bearing: 45, pitch: 30 });
+  });
+
+  it("writes extent.zoom_range, never the 0.1.0 spelling", () => {
+    const base = project();
+    base.preferences.map.restrictBounds = true;
+    base.preferences.map.bounds = [-10, -10, 10, 10];
+    base.preferences.map.minZoom = 3;
+    base.preferences.map.maxZoom = 12;
+    const { document } = exportCngMap(base);
+    assert.deepEqual(document.extent, { bbox: [-10, -10, 10, 10], zoom_range: [3, 12] });
+    assert.equal("minzoom" in (document.extent ?? {}), false);
+    assert.equal("maxzoom" in (document.extent ?? {}), false);
+  });
+
+  it("writes each layer type onto the matching core source arm", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "tiles",
+            type: "pmtiles",
+            source: {
+              type: "vector",
+              url: "pmtiles://https://e.com/a.pmtiles",
+              sourceLayers: ["buildings"],
+              tileType: "vector",
+            },
+          }),
+          layer({
+            id: "imagery",
+            type: "xyz",
+            source: { type: "raster", tiles: ["https://e.com/{z}/{x}/{y}.png"], maxzoom: 18 },
+          }),
+          layer({
+            id: "service",
+            type: "wms",
+            source: {
+              type: "raster",
+              tiles: ["https://e.com/wms?BBOX={bbox-epsg-3857}"],
+              url: "https://e.com/wms",
+              layers: "topp:states",
+            },
+          }),
+          layer({
+            id: "scene",
+            type: "cog",
+            source: { type: "raster", url: "https://e.com/s.tif" },
+            metadata: { rasterState: { bands: [1], rescale: [[0, 100]], colormap: "viridis" } },
+          }),
+        ],
+      }),
+    );
+
+    assert.deepEqual(document.layers?.[0].source, {
+      type: "pmtiles",
+      // The `pmtiles://` protocol address is GeoLibre's; the spec holds the URL.
+      href: "https://e.com/a.pmtiles",
+      data_type: "vector",
+      source_layers: ["buildings"],
+    });
+    assert.deepEqual(document.layers?.[1].source, {
+      type: "xyz",
+      href: "https://e.com/{z}/{x}/{y}.png",
+      max_tile_zoom: 18,
+    });
+    assert.deepEqual(document.layers?.[2].source, {
+      type: "wms",
+      href: "https://e.com/wms",
+      layers: ["topp:states"],
+    });
+    assert.deepEqual(document.layers?.[3].source, {
+      type: "cog",
+      href: "https://e.com/s.tif",
+      bidx: [1],
+      rescale: [[0, 100]],
+      colormap_name: "viridis",
+    });
+  });
+
+  it("declares what it dropped, in terms the user can act on", () => {
+    const { dropped } = exportCngMap(
+      project({
+        layers: [
+          layer({ id: "scan", type: "lidar", source: { url: "https://e.com/a.copc.laz" } }),
+          layer({ id: "tiles", type: "3d-tiles", source: { url: "https://e.com/t.json" } }),
+          layer({
+            id: "bulky",
+            type: "geojson",
+            // A layer whose features live only in the project and are too large
+            // to inline cannot be made resolvable from the document alone.
+            geojson: {
+              type: "FeatureCollection",
+              features: Array.from({ length: 4000 }, (_unused, index) => ({
+                type: "Feature" as const,
+                properties: { name: `feature-${index}`, note: "x".repeat(64) },
+                geometry: { type: "Point" as const, coordinates: [index / 100, index / 100] },
+              })),
+            },
+          }),
+        ],
+        selectedLayerId: "tiles",
+      }),
+    );
+
+    assert.equal(noteFor(dropped, "layer type `lidar`")?.count, 1);
+    assert.match(noteFor(dropped, "layer type `3d-tiles`")!.message, /no equivalent/);
+    assert.match(noteFor(dropped, "layer.geojson")!.message, /too large to inline/);
+    // `active_layer` is reserved and undefined in 0.1.
+    assert.match(noteFor(dropped, "selectedLayerId")!.message, /reserved/);
+  });
+
+  it("inlines a small GeoJSON layer so the document resolves on its own", () => {
+    const { document, dropped } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "pins",
+            type: "geojson",
+            geojson: {
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  properties: { name: "a" },
+                  geometry: { type: "Point", coordinates: [1, 2] },
+                },
+              ],
+            },
+          }),
+        ],
+      }),
+    );
+    assert.equal(document.layers?.[0].source.type, "geojson");
+    assert.equal((document.layers?.[0].source.data as { features: unknown[] }).features.length, 1);
+    assert.equal(noteFor(dropped, "layer.geojson"), undefined);
+  });
+
+  it("declares what it carried, distinct from what it dropped", () => {
+    const base = project({
+      layers: [
+        layer({
+          id: "a",
+          type: "geojson",
+          source: { type: "geojson", url: "https://e.com/a.geojson" },
+          joins: [{ id: "j", joinLayerId: "b", targetField: "k", joinField: "k" }],
+          quickFilters: [
+            { id: "q", field: "name", kind: "value" },
+          ] as GeoLibreLayer["quickFilters"],
+        }),
+      ],
+      storymap: { chapters: [] } as unknown as GeoLibreProject["storymap"],
+      widgets: [{ id: "w", layerId: "a", type: "histogram" }],
+    });
+    const { document, carried, dropped } = exportCngMap(base);
+
+    // Nothing was lost, and yet the user spent a session blind to these.
+    assert.match(noteFor(carried, "layer.joins")!.message, /exactly as given/);
+    assert.ok(noteFor(carried, "layer.quickFilters"));
+    assert.ok(noteFor(carried, "project.storymap"));
+    assert.ok(noteFor(carried, "project.widgets"));
+    assert.equal(noteFor(dropped, "layer.joins"), undefined);
+
+    assert.deepEqual(document["geolibre:widgets"], base.widgets);
+    assert.deepEqual(
+      (document.layers?.[0]["geolibre:layer"] as Record<string, unknown>).joins,
+      base.layers[0].joins,
+    );
+  });
+
+  it("redacts credentials before writing anything", () => {
+    const base = project({
+      layers: [
+        layer({
+          id: "a",
+          type: "xyz",
+          source: { type: "raster", tiles: ["https://e.com/{z}/{x}/{y}.png?api_key=SECRET"] },
+        }),
+      ],
+    });
+    const { document } = exportCngMap(base);
+    assert.equal(String(document.layers?.[0].source.href).includes("SECRET"), false);
+  });
+
+  it("names the layers that block publishing a document", () => {
+    const document = {
+      map_version: "0.1.0",
+      type: "Map" as const,
+      title: "working",
+      layers: [
+        { id: "rivers", source: { type: "local", name: "rivers.shp" } },
+        { id: "roads", source: { type: "geojson", href: "https://e.com/r.geojson" } },
+      ],
+    };
+    assert.deepEqual(unpublishableLayers(document), ["rivers"]);
+  });
+
+  it("writes self, derived_from and one uses per distinct provenance record", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "a",
+            type: "geojson",
+            source: { type: "geojson", url: "https://e.com/a.geojson" },
+            metadata: { cngProvenance: { href: "https://e.com/c.json" } },
+          }),
+          layer({
+            id: "b",
+            type: "geojson",
+            source: { type: "geojson", url: "https://e.com/b.geojson" },
+            metadata: { cngProvenance: { href: "https://e.com/c.json" } },
+          }),
+        ],
+      }),
+      { selfHref: "https://e.com/mine.map.json", derivedFrom: "https://e.com/theirs.map.json" },
+    );
+    assert.deepEqual(document.links, [
+      { href: "https://e.com/mine.map.json", rel: "self", type: "application/json" },
+      { href: "https://e.com/theirs.map.json", rel: "derived_from", type: "application/json" },
+      { href: "https://e.com/c.json", rel: "uses", type: "application/json" },
+    ]);
+  });
+
+  it("records the opened document as derived_from when no parent is given", () => {
+    // Lineage is cheap at the moment of the fork and unrecoverable afterwards.
+    const imported = importCngMap(sample("us-county-income"), {
+      baseUrl: "https://e.com/us-county-income.map.json",
+    });
+    const { document } = exportCngMap(imported.project);
+    assert.deepEqual(
+      document.links?.find((link) => link.rel === "derived_from")?.href,
+      "https://e.com/us-county-income.map.json",
+    );
+  });
+});
+
+describe("Cloud-Native Map round trip", () => {
+  it("preserves layers, styles, groups and the view through export and import", () => {
+    const base = project({
+      name: "Round trip",
+      mapView: { center: [10, 20], zoom: 6, bearing: 15, pitch: 40 },
+      basemapStyleUrl: "https://tiles.example.com/style.json",
+      layerGroups: [
+        { id: "g1", name: "Outer", collapsed: false, visible: true, opacity: 1 },
+        { id: "g2", name: "Inner", parentId: "g1", collapsed: false, visible: true, opacity: 1 },
+      ],
+      layers: [
+        layer({
+          id: "counties",
+          name: "Counties",
+          type: "pmtiles",
+          groupId: "g2",
+          opacity: 0.6,
+          source: {
+            type: "vector",
+            url: "pmtiles://https://e.com/counties.pmtiles",
+            sourceLayers: ["counties"],
+            tileType: "vector",
+          },
+          style: {
+            ...DEFAULT_LAYER_STYLE,
+            fillColor: "#123456",
+            strokeColor: "#abcdef",
+            strokeWidth: 3,
+            fillOpacity: 0.45,
+            vectorStyleMode: "categorized",
+            vectorStyleProperty: "state",
+            vectorStyleStops: [
+              { value: "CA", color: "#ff0000", label: "California" },
+              { value: "OR", color: "#00ff00" },
+            ],
+            labels: { ...DEFAULT_LAYER_STYLE.labels, enabled: true, field: "name" },
+          },
+          popup: {
+            click: true,
+            hover: true,
+            fields: [{ field: "name", hover: true }, { field: "population" }],
+          },
+        }),
+        layer({
+          id: "imagery",
+          name: "Imagery",
+          type: "xyz",
+          visible: false,
+          groupId: "g1",
+          source: { type: "raster", tiles: ["https://e.com/{z}/{x}/{y}.png"] },
+        }),
+      ],
+    });
+
+    const { document } = exportCngMap(base);
+    const back = importCngMap(document).project;
+
+    assert.equal(back.name, "Round trip");
+    assert.deepEqual(back.mapView.center, [10, 20]);
+    assert.equal(back.mapView.zoom, 6);
+    assert.equal(back.mapView.bearing, 15);
+    assert.equal(back.mapView.pitch, 40);
+    assert.equal(back.basemapStyleUrl, "https://tiles.example.com/style.json");
+
+    assert.deepEqual(
+      back.layers.map((entry) => entry.id),
+      ["counties", "imagery"],
+    );
+    assert.deepEqual(
+      back.layerGroups?.map((group) => [group.id, group.parentId]),
+      [
+        ["g1", undefined],
+        ["g2", "g1"],
+      ],
+    );
+
+    const counties = back.layers[0];
+    assert.equal(counties.name, "Counties");
+    assert.equal(counties.type, "pmtiles");
+    assert.equal(counties.groupId, "g2");
+    assert.equal(counties.opacity, 0.6);
+    assert.equal(counties.source.url, "pmtiles://https://e.com/counties.pmtiles");
+    assert.deepEqual(counties.metadata.sourceLayers, ["counties"]);
+    // `geolibre:style` is a vendor payload, applied verbatim rather than
+    // translated, so the whole flat style survives the trip unchanged.
+    assert.deepEqual(counties.style, base.layers[0].style);
+    assert.deepEqual(
+      counties.popup?.fields?.map((field) => field.field),
+      ["name", "population"],
+    );
+    assert.equal(counties.popup?.hover, true);
+
+    assert.equal(back.layers[1].visible, false);
+    assert.deepEqual(back.layers[1].source.tiles, ["https://e.com/{z}/{x}/{y}.png"]);
+  });
+
+  it("keeps a document's own sources and stylesheets when it is re-exported", () => {
+    // An imported document's core `source` and `style` are written back as
+    // given: the alternates, purposes and sizes GeoLibre's record has no room
+    // for survive a round trip through the app.
+    const imported = importCngMap(sample("hurricane-melissa"));
+    const { document } = exportCngMap(imported.project);
+
+    const cone = document.layers?.find((entry) => entry.id === "forecast-cone")!;
+    assert.equal(cone.source.type, "pmtiles");
+    assert.equal(cone.source.size, 331648514);
+    assert.equal(cone.source.alternates?.[0].purpose, "faster");
+    assert.equal(cone.style?.layers?.length, 2);
+    assert.deepEqual(cone.popup?.attributes, ["STORMNAME", "ADVISNUM", "ADVDATE"]);
+
+    const damage = document.layers?.find((entry) => entry.id === "damage-h3")!;
+    assert.equal(damage.highlight, true);
+    assert.deepEqual(damage.tooltip?.attributes, ["adm1_name"]);
+    assert.equal(damage.legend?.entries.length, 1);
+
+    const parishes = document.layers?.find((entry) => entry.id === "parishes")!;
+    assert.equal(parishes.slot, "above-labels");
+    assert.equal(parishes.provenance?.href.endsWith("/parishes/collection.json"), true);
+
+    // The extension fields another writer put in the document come back too.
+    assert.ok(document["annotations:features"]);
+    assert.equal(document.license, "CC-BY-4.0");
+  });
+
+  it("survives a second round trip without drift", () => {
+    const once = exportCngMap(importCngMap(sample("world-land-cover")).project, {
+      updated: "2026-12-31T00:00:00Z",
+    }).document;
+    const twice = exportCngMap(importCngMap(once).project, {
+      updated: "2026-12-31T00:00:00Z",
+    }).document;
+    assert.deepEqual(twice, once);
+  });
+});

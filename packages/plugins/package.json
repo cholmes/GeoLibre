@@ -7,6 +7,9 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./cng-map-document": "./src/cng-map-document.ts",
+    "./cng-map-import": "./src/cng-map-import.ts",
+    "./cng-map-export": "./src/cng-map-export.ts",
     "./assistant-tool-registry": "./src/assistant-tool-registry.ts",
     "./atl03": "./src/plugins/atl03.ts",
     "./builtin-plugin-metadata": "./src/builtin-plugin-metadata.ts",
