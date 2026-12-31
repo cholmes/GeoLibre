@@ -63,6 +63,7 @@ import {
   REVERSE_GEOCODE_PLUGIN_ID,
   DECK_VIZ_PLUGIN_ID,
   COMPONENTS_PLUGIN_ID,
+  CNG_MAP_PLUGIN_ID,
 } from "./plugin-ids";
 import type { MapRendererKind } from "@geolibre/core";
 import type {
@@ -759,6 +760,15 @@ export const BUILT_IN_PLUGIN_METADATA = [
     defaultMapControlPosition: "top-right",
     category: "map",
     categoryOrder: 10,
+  },
+  {
+    id: CNG_MAP_PLUGIN_ID,
+    name: "Cloud-Native Map",
+    version: "0.1.0",
+    engines: ["maplibre"],
+    hooks: [],
+    category: "tools",
+    categoryOrder: 20,
   },
 ] as const satisfies readonly BuiltInPluginMetadata[];
 

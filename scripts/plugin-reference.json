@@ -1,6 +1,6 @@
 {
   "maplibre-layer-control": {
-    "menu": "Controls → Layer control",
+    "menu": "Controls \u2192 Layer control",
     "description": "The on-map layer list. On by default."
   },
   "maplibre-gl-geo-editor": {
@@ -131,7 +131,7 @@
     "docs": "web-services.md#satellite-embeddings"
   },
   "geolibre-fields-of-the-world": {
-    "description": "Global agricultural field boundaries for 2017–2025, colored by model score.",
+    "description": "Global agricultural field boundaries for 2017\u20132025, colored by model score.",
     "docs": "web-services.md#fields-of-the-world"
   },
   "geolibre-sentinel2-explorer": {
@@ -209,31 +209,31 @@
     "description": "A swipe bar comparing two layers."
   },
   "maplibre-gl-graticule": {
-    "menu": "Controls → Gridlines",
+    "menu": "Controls \u2192 Gridlines",
     "description": "A coordinate grid with edge labels, including UTM easting/northing and MGRS/USNG modes."
   },
   "maplibre-gl-clouds": {
-    "menu": "Controls → Weather",
+    "menu": "Controls \u2192 Weather",
     "description": "Near-realtime NASA cloud imagery, animated day by day."
   },
   "maplibre-gl-precipitation": {
-    "menu": "Controls → Weather",
+    "menu": "Controls \u2192 Weather",
     "description": "RainViewer precipitation radar, animated over roughly the last two hours."
   },
   "maplibre-atmosphere-effects": {
-    "menu": "Controls → Atmospheric effects",
+    "menu": "Controls \u2192 Atmospheric effects",
     "description": "A deep-space backdrop, starfield, comets, and an atmospheric halo at low zoom."
   },
   "geolibre-sun": {
-    "menu": "Controls → Sun",
+    "menu": "Controls \u2192 Sun",
     "description": "The sun's position and the day/night terminator for any date and time."
   },
   "geolibre-route-animation": {
-    "menu": "Controls → Route animation",
+    "menu": "Controls \u2192 Route animation",
     "description": "Animate a marker along a line layer with play/pause, speed, a trail, and camera follow. The marker can be an arrow, a point, or a 3D aircraft (drone, plane, helicopter, or your own .glb or .gltf model link) with its own Size and Bank in turns options. A flight can be planned by clicking points on the map, with a height for each stretch."
   },
   "geolibre-flight-simulator": {
-    "menu": "Plugins; also Controls → Flight simulator",
+    "menu": "Plugins; also Controls \u2192 Flight simulator",
     "description": "Fly over terrain and 3D layers with keyboard controls."
   },
   "gods-eye-view": {
@@ -249,20 +249,23 @@
     "docs": "point-cloud-annotation.md"
   },
   "maplibre-gl-directions": {
-    "menu": "Controls → Directions",
+    "menu": "Controls \u2192 Directions",
     "description": "Click the map to add waypoints and get a route from the public OSRM demo server."
   },
   "maplibre-reverse-geocode": {
-    "menu": "Controls → Reverse geocode",
+    "menu": "Controls \u2192 Reverse geocode",
     "description": "Click the map to look up the address at that point through the configured geocoding provider."
   },
   "maplibre-deckgl-viz": {
-    "menu": "Add data → Deck.gl layer",
+    "menu": "Add data \u2192 Deck.gl layer",
     "description": "The deck.gl overlay that renders layers built in the Deck.gl Layer dialog."
   },
   "maplibre-gl-components": {
-    "menu": "Controls (Search, Legend, Measure, …)",
+    "menu": "Controls (Search, Legend, Measure, \u2026)",
     "description": "The component panels; each is toggled from the Controls menu rather than as one plugin.",
     "docs": "map-controls.md#component-tools"
+  },
+  "cng-map": {
+    "description": "Open and export Cloud-Native Map documents (.map.json), with a report of what each conversion could not keep."
   }
 }

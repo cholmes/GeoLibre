@@ -140,5 +140,7 @@ export const DECK_VIZ_PLUGIN_ID = "maplibre-deckgl-viz";
 
 export const COMPONENTS_PLUGIN_ID = "maplibre-gl-components";
 
+export const CNG_MAP_PLUGIN_ID = "cng-map";
+
 /** Native graticule labels retained by map export cropping. */
 export const GRATICULE_LABEL_LAYER_ID = "geolibre-graticule-labels-layer";

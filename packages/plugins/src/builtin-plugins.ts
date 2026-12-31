@@ -27,6 +27,7 @@ const modules = createBuiltInPluginModules({
   "earthdata-gis": () => import("./plugins/maplibre-earthdata-gis"),
   earthaccess: () => import("./plugins/maplibre-earthaccess"),
   openaerialmap: () => import("./plugins/maplibre-openaerialmap"),
+  "cng-map": () => import("./plugins/cng-map"),
   "osm-downloader": () => import("./plugins/maplibre-osm-downloader"),
   "ign-lidar-hd": () => import("./plugins/maplibre-ign-lidar-hd"),
   "arcgis-portal": () => import("./plugins/maplibre-arcgis-portal"),
@@ -116,6 +117,7 @@ const pluginLoaders = {
     (await modules.loadModule("earthaccess")).maplibreEarthaccessPlugin,
   "maplibre-gl-openaerialmap": async () =>
     (await modules.loadModule("openaerialmap")).maplibreOpenAerialMapPlugin,
+  "cng-map": async () => (await modules.loadModule("cng-map")).cngMapPlugin,
   "geolibre-osm-downloader": async () =>
     (await modules.loadModule("osm-downloader")).maplibreOsmDownloaderPlugin,
   "geolibre-ign-lidar-hd": async () =>
@@ -231,6 +233,7 @@ const pluginPeeks = {
   "geolibre-earthaccess": () => modules.peekModule("earthaccess")?.maplibreEarthaccessPlugin,
   "maplibre-gl-openaerialmap": () =>
     modules.peekModule("openaerialmap")?.maplibreOpenAerialMapPlugin,
+  "cng-map": () => modules.peekModule("cng-map")?.cngMapPlugin,
   "geolibre-osm-downloader": () =>
     modules.peekModule("osm-downloader")?.maplibreOsmDownloaderPlugin,
   "geolibre-ign-lidar-hd": () => modules.peekModule("ign-lidar-hd")?.maplibreIgnLidarHdPlugin,

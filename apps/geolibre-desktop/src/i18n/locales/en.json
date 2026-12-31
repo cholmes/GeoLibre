@@ -6168,7 +6168,8 @@
       "maplibre-reverse-geocode": "Reverse geocode",
       "osm-basemap": "OpenStreetMap basemap",
       "geolibre-point-cloud-annotation": "Point cloud annotation",
-      "geolibre-earthaccess": "NASA Earthaccess"
+      "geolibre-earthaccess": "NASA Earthaccess",
+      "cng-map": "Cloud-Native Map"
     },
     "fileDrop": {
       "overlayTitle": "Drop vector or raster files here to add layers",
@@ -14626,6 +14627,24 @@
       "syncFollowingHeadingOnly": "Following heading only (location unavailable)",
       "syncUnsupportedGoogle": "Google Street View embed does not expose panorama location or heading.",
       "syncUnsupportedProvider": "This provider does not expose panorama location or heading."
+    },
+    "cng-map": {
+      "handlerName": "Cloud-Native Map",
+      "fileType": "Cloud-Native Map",
+      "open": "Open…",
+      "export": "Export…",
+      "report": "Report",
+      "importReport": "Import",
+      "dropped": "Dropped",
+      "carried": "Carried",
+      "nothingLost": "Nothing lost.",
+      "nothingDropped": "Nothing dropped.",
+      "nothingCarried": "Nothing carried.",
+      "idle": "No conversion yet",
+      "idleHint": "Open or export a .map.json to see its report.",
+      "notJson": "That file is not JSON.",
+      "notAMap": "That file is not a Cloud-Native Map document.",
+      "noSnapshot": "This host cannot read the project."
     }
   },
   "arcgisService": {

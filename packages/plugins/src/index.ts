@@ -598,6 +598,30 @@ export {
   setOpenAerialMapLabels,
   type OpenAerialMapLabels,
 } from "./plugins/maplibre-openaerialmap";
+export { CNG_MAP_PLUGIN_ID, cngMapPlugin } from "./plugins/cng-map";
+export {
+  exportCngMap,
+  unpublishableLayers,
+  type CngExportNote,
+  type CngMapExportOptions,
+  type CngMapExportResult,
+} from "./cng-map-export";
+export {
+  importCngMap,
+  materializeCngMapStyles,
+  type CngMapImportOptions,
+  type CngMapImportResult,
+  type CngMapStatusNote,
+  type CngPendingStyle,
+} from "./cng-map-import";
+export {
+  CNG_MAP_VERSION,
+  GEOLIBRE_EXTENSION_URI,
+  isCngMapDocument,
+  type CngLayer,
+  type CngMapDocument,
+  type CngSource,
+} from "./cng-map-document";
 export {
   maplibreOsmDownloaderPlugin,
   OSM_DOWNLOADER_PLUGIN_ID,
