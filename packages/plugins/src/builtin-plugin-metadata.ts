@@ -765,7 +765,9 @@ export const BUILT_IN_PLUGIN_METADATA = [
     id: CNG_MAP_PLUGIN_ID,
     name: "Cloud-Native Map",
     version: "0.1.0",
-    engines: ["maplibre"],
+    // Every engine: the conversion reads and writes the project store and
+    // touches no map instance, so nothing here is renderer-specific.
+    engines: ["maplibre", "mapbox", "arcgis", "cesium"],
     hooks: [],
     category: "tools",
     categoryOrder: 20,
