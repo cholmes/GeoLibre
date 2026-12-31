@@ -223,6 +223,9 @@ export interface GeoLibreAppAPI {
     layerId: string,
     capabilities: Partial<LayerCapabilityFlags>
   ) => boolean;
+  // Merge a partial symbology over a layer's style, as the Style panel does
+  // (see "Layer capabilities, styles, popups, and the Layer Library" below).
+  setLayerStyle?: (layerId: string, style: Partial<LayerStyle>) => boolean;
   setLayerPopup?: (layerId: string, popup: LayerPopupConfig | null) => boolean;
   listLayerLibrary?: () => Promise<GeoLibreLayerLibraryItem[]>;
   addLayerFromLibrary?: (
@@ -324,6 +327,9 @@ export interface GeoLibreAppAPI {
     filename: string,
     data: FeatureCollection
   ) => Promise<string | null>;
+  // A redacted, detached snapshot of the current project, exactly as
+  // Share/export writes it (see "Reading the project snapshot" below).
+  getProjectSnapshot?: () => GeoLibreProject;
   // Desktop only: fetch through the native client (see "Signing in with a session cookie").
   nativeFetch?: typeof globalThis.fetch;
   fitBounds?: (bounds: [number, number, number, number]) => void;
@@ -1299,9 +1305,9 @@ GeoLibre merges `style` over its defaults after discarding unknown fields and in
 
 The call also rejects a blank or non-string `name`, an unreadable archive, invalid options, or a project switch while it reads the archive. The layer's `metadata.sourceKind` is `"pmtiles-url"`. GeoLibre removes the same render-routing keys as `addVectorTileLayer`, plus `controlArchiveId`, from `options.metadata`. The ArcGIS renderer supports MVT vector archives. An MLT archive can be added to the project for use in a renderer that supports it.
 
-### Layer capabilities, popups, and the Layer Library
+### Layer capabilities, styles, popups, and the Layer Library
 
-Plugins can finish configuring any layer they add with `setLayerCapabilities` and `setLayerPopup`, and can list or add entries from the deployment and user Layer Libraries with `listLayerLibrary` and `addLayerFromLibrary`:
+Plugins can finish configuring any layer they add with `setLayerCapabilities`, `setLayerStyle`, and `setLayerPopup`, and can list or add entries from the deployment and user Layer Libraries with `listLayerLibrary` and `addLayerFromLibrary`:
 
 ```typescript
 // Limit UI actions offered for a licensed layer (saved with the project).
@@ -1310,6 +1316,20 @@ Plugins can finish configuring any layer they add with `setLayerCapabilities` an
 // (never a server saved-view reference). Capabilities limit what the UI offers;
 // they are not access control.
 app.setLayerCapabilities?.(layerId, { export: false });
+
+// Merge a partial symbology over the layer's style (GeoLibreLayer.style), as
+// the Style panel does. Pass only the fields to change; each listed field
+// replaces its current value whole (vectorStyleStops is not merged
+// element-wise). The style sync recompiles the layer's MapLibre layers from
+// the merged result, and the result is saved with the project.
+app.setLayerStyle?.(layerId, {
+  vectorStyleMode: "categorized",
+  vectorStyleProperty: "classe",
+  vectorStyleStops: [
+    { value: "1.1.1", color: "#961E1E" },
+    { value: "3.1.1", color: "#50A01E" },
+  ],
+});
 
 // Configure (or pass null to clear) the layer's Identify popup.
 app.setLayerPopup?.(layerId, {
@@ -1328,9 +1348,24 @@ if (entry) {
 }
 ```
 
-- `setLayerCapabilities` and `setLayerPopup` both return `false` when no layer matches `layerId`, and throw on invalid argument types.
+- `setLayerCapabilities`, `setLayerStyle`, and `setLayerPopup` all return `false` when no layer matches `layerId`, and throw on invalid argument types.
 - `listLayerLibrary` resolves once the deployment policy's Layer Library bundle (if configured) has finished loading or failed, returning deep copies so mutating an item does not alter store state.
 - `addLayerFromLibrary` runs the same add and plugin-restore path as the Browser panel, returning the new layer's live ID. It rejects on an unknown `entryId`, invalid headers, `headers` on an entry with no tile, archive or Zarr URL to send them to or one that isn't `https://` (tiles and archives may also use `http://` on a loopback host), or an entry whose features live only in a local file. As in the Browser panel, a layer whose data can't be read is still added: it stays in the Layers panel without drawing, and the console says why.
+
+### Reading the project snapshot
+
+`getProjectSnapshot` returns the whole current project as a `GeoLibreProject`, exactly as Share/export would write it: credentials are redacted, session-only layers and fields are excluded, and the camera is read from the live map. Plugins use it to embed the project in portable HTML viewers or to convert it to another document format without copying the host's layer/style serialization logic.
+
+```typescript
+const project = app.getProjectSnapshot?.();
+if (project) {
+  app.exportTextFile?.("project.geolibre.json", JSON.stringify(project, null, 2));
+}
+```
+
+- The snapshot is a **detached copy** (a serialize/parse round-trip of the egress project): mutating it never reaches the live store, and later store changes never reach a snapshot already taken.
+- Sandboxed external plugins reach the same snapshot through the `project.getSnapshot` RPC (`ctx.project.getSnapshot()`), which requires the `projectRead` sandbox capability — see [Sandboxed external plugin manifests](#sandboxed-external-plugin-manifests-runtime-and-permissions).
+- Typed optional for forward-compatibility, so call it with optional chaining.
 
 ### Authenticated tile requests
 
@@ -2331,7 +2366,7 @@ Uninstalling prompts for confirmation, then unregisters the plugin at runtime (d
 
 ### API versioning and deprecation policy
 
-GeoLibre versions its plugin API contract independently from the GeoLibre application version. The host exports the canonical SemVer constant `PLUGIN_API_VERSION` (currently `"1.1.0"`) from `@geolibre/plugins` and `@geolibre/plugins/runtime`, and exposes it to plugins at runtime via `app.getPluginApiVersion?.()`.
+GeoLibre versions its plugin API contract independently from the GeoLibre application version. The host exports the canonical SemVer constant `PLUGIN_API_VERSION` (currently `"1.2.0"`) from `@geolibre/plugins` and `@geolibre/plugins/runtime`, and exposes it to plugins at runtime via `app.getPluginApiVersion?.()`.
 
 #### Why plugin API versioning is separate from `minGeoLibreVersion`
 
@@ -2899,7 +2934,10 @@ Declare `runtime` (`"iframe"` or `"worker"`) and a `permissions` object in
   CSS.
 - `permissions.capabilities`: explicit allowlist of sandbox RPC capabilities:
   `mapRead`, `mapWrite`, `layersRead`, `layersWrite` (removals are scoped to
-  layers created by the plugin), `ui` (declarative JSON UI trees only, no raw
+  layers created by the plugin), `projectRead` (the `project.getSnapshot` RPC:
+  the redacted, detached project snapshot `getProjectSnapshot` returns — the
+  whole project as Share/export writes it, so grant it only to plugins that
+  genuinely export or mirror the project), `ui` (declarative JSON UI trees only, no raw
   HTML; host UI surfaces subscribe via `subscribeSandboxedPluginUi` and
   dispatch events through `host.dispatchUiEvent`), `network` (HTTPS GET via
   host proxy with `redirect: "error"`, `credentials: "omit"`, 2 MiB response

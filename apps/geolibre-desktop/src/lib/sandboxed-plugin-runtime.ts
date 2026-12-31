@@ -84,6 +84,7 @@ export interface SandboxRpcRequest {
     | "layers.list"
     | "layers.addGeoJson"
     | "layers.remove"
+    | "project.getSnapshot"
     | "ui.render"
     | "network.fetch"
     | "storage.get"
@@ -122,6 +123,7 @@ const VALID_RPC_METHODS = new Set<SandboxRpcRequest["method"]>([
   "layers.list",
   "layers.addGeoJson",
   "layers.remove",
+  "project.getSnapshot",
   "ui.render",
   "network.fetch",
   "storage.get",
@@ -471,6 +473,9 @@ const __ctx = Object.freeze({
     list: () => __rpc("layers.list"),
     addGeoJson: (name, geojson) => __rpc("layers.addGeoJson", { name, geojson }),
     remove: (layerId) => __rpc("layers.remove", { layerId }),
+  }),
+  project: Object.freeze({
+    getSnapshot: () => __rpc("project.getSnapshot"),
   }),
   ui: Object.freeze({
     render: (tree) => __rpc("ui.render", { tree }),
@@ -1217,6 +1222,13 @@ export class SandboxedPluginHost {
         this.appApi.removeLayer(layerId);
         this.ownedLayerIds.delete(layerId);
         return { ok: true };
+      }
+      case "project.getSnapshot": {
+        this.enforcer.assertCapability("projectRead", "project.getSnapshot");
+        // Already a detached, credential-redacted copy (see the app API's
+        // getProjectSnapshot), so handing it across the boundary leaks nothing
+        // the Share/export path would not write.
+        return this.appApi?.getProjectSnapshot?.() ?? null;
       }
       case "ui.render": {
         this.enforcer.assertCapability("ui", "ui.render");

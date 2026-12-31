@@ -131,6 +131,7 @@ const SANDBOX_CAPABILITY_RECORD: Record<GeoLibreSandboxCapability, true> = {
   mapWrite: true,
   layersRead: true,
   layersWrite: true,
+  projectRead: true,
   ui: true,
   network: true,
   storage: true,

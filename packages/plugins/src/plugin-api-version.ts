@@ -6,8 +6,11 @@ import { LocalizedError, localizedMessage } from "./localized-error";
  * Versioned independently of the GeoLibre application version so external
  * plugins can declare compatibility with the plugin API contract separately
  * from `minGeoLibreVersion`.
+ *
+ * 1.2.0 adds `setLayerStyle`, the documented detached `getProjectSnapshot`,
+ * and the `projectRead` sandbox capability (`project.getSnapshot` RPC).
  */
-export const PLUGIN_API_VERSION = "1.1.0";
+export const PLUGIN_API_VERSION = "1.2.0";
 
 /**
  * Resolve the host's plugin API version from a {@link GeoLibreAppAPI}-like

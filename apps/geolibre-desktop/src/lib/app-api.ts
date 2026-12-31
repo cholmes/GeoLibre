@@ -24,7 +24,9 @@ import {
   type LayerPopupConfig,
   explainS3ReadError,
   isCredentialedS3Url,
+  parseProject,
   resolveReadableUrl,
+  serializeProject,
   type ZarrLayerSelector,
 } from "@geolibre/core";
 import type { CesiumEngine, getPrimaryCesiumControlHost, MapEngine } from "@geolibre/map";
@@ -935,7 +937,14 @@ export function createAppAPI(
         : null;
     },
     getCesiumScene: () => host.getCesiumScene(mapControllerRef?.current),
-    getProjectSnapshot: () => host.buildProjectSnapshot(mapControllerRef ?? { current: null }),
+    // A serialize/parse round-trip detaches the snapshot from the live store
+    // (the egress snapshot still shares layer records with it) and applies the
+    // same session-only-field exclusion as a saved `.geolibre.json`, so a
+    // plugin mutating its snapshot can never corrupt store state.
+    getProjectSnapshot: () =>
+      parseProject(
+        serializeProject(host.buildProjectSnapshot(mapControllerRef ?? { current: null })),
+      ),
     openExternalUrl: (url: string) => void openExternalLink(url),
     openProjectFromUrl: (url: string, signal?: AbortSignal) =>
       openProjectFromUrlForPlugin(

@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   DEFAULT_LAYER_STYLE,
   getExternalNativePaintBridge,
+  projectFromStore,
   registerS3UrlSigner,
   unsignedSourceUrl,
   useAppStore,
@@ -2608,5 +2609,83 @@ describe("plugin app API layer capabilities, popups, PMTiles attribution, and La
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("plugin app API project snapshot and layer styles (plugin API 1.2.0)", () => {
+  beforeEach(() => {
+    useAppStore.getState().newProject({ name: "Snapshot project" });
+  });
+
+  /** The live egress project as `buildProjectEgressSnapshot` shapes it: built
+   *  by `projectFromStore`, so its layer records are the store's own. */
+  function liveEgressProject() {
+    const state = useAppStore.getState();
+    return projectFromStore({
+      projectName: state.projectName,
+      mapView: state.mapView,
+      basemapStyleUrl: state.basemapStyleUrl,
+      basemapVisible: state.basemapVisible,
+      basemapOpacity: state.basemapOpacity,
+      layers: state.layers,
+      preferences: state.preferences,
+      metadata: state.metadata,
+    });
+  }
+
+  it("getProjectSnapshot returns a detached copy: mutating it never reaches the store", () => {
+    const { host } = fakeHost({ buildProjectSnapshot: liveEgressProject });
+    const api = createAppAPI(engineRef(), host);
+    const layerId = api.addGeoJsonLayer("Parks", { type: "FeatureCollection", features: [] });
+
+    const snapshot = api.getProjectSnapshot?.();
+    assert.ok(snapshot, "getProjectSnapshot is part of the API");
+    const storeLayer = useAppStore.getState().layers.find((layer) => layer.id === layerId)!;
+    const snapshotLayer = snapshot.layers.find((layer) => layer.id === layerId)!;
+    assert.equal(snapshotLayer.name, "Parks");
+    // Detached: the snapshot shares no layer or style records with the store.
+    assert.notEqual(snapshotLayer, storeLayer);
+    assert.notEqual(snapshotLayer.style, storeLayer.style);
+    const storeFillColor = storeLayer.style.fillColor;
+    snapshotLayer.style.fillColor = "#bad0bad0";
+    snapshotLayer.name = "Mutated";
+    assert.equal(
+      useAppStore.getState().layers.find((layer) => layer.id === layerId)?.style.fillColor,
+      storeFillColor,
+    );
+    assert.equal(
+      useAppStore.getState().layers.find((layer) => layer.id === layerId)?.name,
+      "Parks",
+    );
+    // And the other way: a later store change never reaches a snapshot already taken.
+    useAppStore.getState().setLayerStyle(layerId, { fillColor: "#112233" });
+    assert.notEqual(
+      snapshot.layers.find((layer) => layer.id === layerId)?.style.fillColor,
+      "#112233",
+    );
+  });
+
+  it("setLayerStyle merges a partial style, saves it, and keeps the capability contracts", () => {
+    const { host } = fakeHost();
+    const api = createAppAPI(engineRef(), host);
+    const layerId = api.addGeoJsonLayer("Rivers", { type: "FeatureCollection", features: [] });
+    const before = useAppStore.getState().layers.find((layer) => layer.id === layerId)!.style;
+
+    assert.equal(api.setLayerStyle?.(layerId, { strokeWidth: 4 }), true);
+    const after = useAppStore.getState().layers.find((layer) => layer.id === layerId)!.style;
+    // A shallow merge over the current style, as the Style panel applies it.
+    assert.equal(after.strokeWidth, 4);
+    assert.equal(after.fillColor, before.fillColor);
+
+    // Unknown layer: false. Wrongly-typed style: throws (as setLayerCapabilities does).
+    assert.equal(api.setLayerStyle?.("missing-id", { strokeWidth: 1 }), false);
+    assert.throws(
+      () => api.setLayerStyle?.(layerId, null as unknown as Record<string, never>),
+      /must be an object/i,
+    );
+    assert.throws(
+      () => api.setLayerStyle?.(layerId, [] as unknown as Record<string, never>),
+      /must be an object/i,
+    );
   });
 });

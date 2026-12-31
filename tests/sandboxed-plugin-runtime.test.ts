@@ -330,6 +330,16 @@ describe("Pillar 6.1: Capability-sandboxed external plugin runtime", () => {
     assert.match(deniedResp.error ?? "", /mapWrite/);
     assert.equal(app.views.length, 0);
 
+    // Denied RPC (projectRead was NOT granted): the whole-project snapshot
+    // stays out of reach even though layersRead was granted.
+    const deniedSnapshot = await host.handleRpc({
+      kind: "rpc:request",
+      id: "2b",
+      method: "project.getSnapshot",
+    });
+    assert.equal(deniedSnapshot.ok, false);
+    assert.match(deniedSnapshot.error ?? "", /projectRead/);
+
     // Declarative UI render + UI event back to guest
     const uiResp = await host.handleRpc({
       kind: "rpc:request",
@@ -421,6 +431,51 @@ describe("Pillar 6.1: Capability-sandboxed external plugin runtime", () => {
     assert.equal(mock.isTerminated(), true);
     assert.equal(getSandboxedPluginHost("sandbox-weather"), undefined);
     assert.deepEqual(uiEvents, [["sandbox-weather", null]]);
+  });
+
+  it("serves the redacted project snapshot through project.getSnapshot with projectRead", async () => {
+    const snapshot = {
+      version: "0.2.0",
+      name: "Egress",
+      mapView: { center: [0, 0] as [number, number], zoom: 2 },
+      layers: [],
+    };
+    const host = new SandboxedPluginHost(
+      {
+        archiveName: "snap.zip",
+        manifest: {
+          id: "snap-test",
+          name: "Snap Test",
+          version: "1.0.0",
+          entry: "index.js",
+          runtime: "worker",
+          permissions: { capabilities: ["projectRead"] },
+        },
+        entrySource: "module.exports = { activate() {} };",
+      },
+      "worker",
+      { transportFactory: () => createMockTransport().transport },
+    );
+    const app = createFakeAppApi();
+    (app as { getProjectSnapshot?: () => unknown }).getProjectSnapshot = () => snapshot;
+    host.start(app);
+    const resp = await host.handleRpc({
+      kind: "rpc:request",
+      id: "snap-1",
+      method: "project.getSnapshot",
+    });
+    assert.equal(resp.ok, true);
+    assert.deepEqual(resp.result, snapshot);
+    // A host whose app API predates getProjectSnapshot answers null, not an error.
+    delete (app as { getProjectSnapshot?: () => unknown }).getProjectSnapshot;
+    const absent = await host.handleRpc({
+      kind: "rpc:request",
+      id: "snap-2",
+      method: "project.getSnapshot",
+    });
+    assert.equal(absent.ok, true);
+    assert.equal(absent.result, null);
+    host.stop();
   });
 
   it("hardens IPv6/CGNAT SSRF checks, blob iframe CSP, storage types, fetch credentials/abort, and bundle hashing", async () => {

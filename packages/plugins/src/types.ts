@@ -1073,6 +1073,17 @@ export interface GeoLibreAppAPI {
    */
   setLayerCapabilities?: (layerId: string, capabilities: Partial<LayerCapabilityFlags>) => boolean;
   /**
+   * Merge `style` over a layer's symbology (`GeoLibreLayer.style`), as the
+   * Style panel does: pass only the fields to change, and each listed field
+   * replaces its current value whole (an array such as `vectorStyleStops` is
+   * not merged element-wise). The style sync recompiles the layer's MapLibre
+   * layers from the merged result. Saved with the project. Returns false when
+   * there is no layer with that id; throws when `style` is not an object.
+   * Typed optional for forward-compatibility, so call it with optional
+   * chaining.
+   */
+  setLayerStyle?: (layerId: string, style: Partial<LayerStyle>) => boolean;
+  /**
    * Set or clear (`null`) a layer's popup, as the Popup section of the Style
    * panel does. Saved with the project. Returns false when there is no layer
    * with that id. Typed optional for forward-compatibility, so call it with
@@ -1745,9 +1756,17 @@ export interface GeoLibreAppAPI {
    */
   exportGeoParquetFile?: (filename: string, data: FeatureCollection) => Promise<string | null>;
   /**
-   * Return a redacted, serializable snapshot of the current GeoLibre project.
-   * Plugins can embed this snapshot in portable HTML viewers without copying
-   * the host's layer/style serialization logic.
+   * Return a redacted, serializable snapshot of the current GeoLibre project:
+   * the project exactly as Share/export would write it, with credentials
+   * redacted and session-only layer state excluded. Plugins can embed this
+   * snapshot in portable HTML viewers or convert it to another document format
+   * without copying the host's layer/style serialization logic.
+   *
+   * The snapshot is a detached copy (a serialize/parse round-trip of the
+   * egress project): mutating it never reaches the live store, and later store
+   * changes never reach a snapshot already taken. Sandboxed external plugins
+   * reach it through the `project.getSnapshot` RPC, which requires the
+   * `projectRead` sandbox capability.
    */
   getProjectSnapshot?: () => GeoLibreProject;
   /**
@@ -2515,6 +2534,7 @@ export type GeoLibreSandboxCapability =
   | "mapWrite"
   | "layersRead"
   | "layersWrite"
+  | "projectRead"
   | "ui"
   | "network"
   | "storage";

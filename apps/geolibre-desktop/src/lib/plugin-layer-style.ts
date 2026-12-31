@@ -1,4 +1,4 @@
-import { isStyleLibraryTargetLayer, useAppStore } from "@geolibre/core";
+import { isStyleLibraryTargetLayer, useAppStore, type LayerStyle } from "@geolibre/core";
 import type { GeoLibreImportLayerStyleResult } from "@geolibre/plugins";
 
 type StyleReader = typeof import("@geolibre/map/style-import");
@@ -32,6 +32,18 @@ export async function loadPluginStyleReader(): Promise<void> {
  */
 export function createPluginLayerStyleActions() {
   return {
+    setLayerStyle: (layerId: string, style: Partial<LayerStyle>): boolean => {
+      // The same argument contract as setLayerCapabilities/setLayerPopup:
+      // throw on a wrongly-typed style, return false on an unknown layer.
+      if (style === null || typeof style !== "object" || Array.isArray(style)) {
+        throw new Error("setLayerStyle: style must be an object.");
+      }
+      if (typeof layerId !== "string") return false;
+      const state = useAppStore.getState();
+      if (!state.layers.some((layer) => layer.id === layerId)) return false;
+      state.setLayerStyle(layerId, style);
+      return true;
+    },
     importLayerStyle: (layerId: string, text: string): GeoLibreImportLayerStyleResult => {
       const layer = useAppStore.getState().layers.find((item) => item.id === layerId);
       if (!layer) throw new Error(`No layer with id "${layerId}"`);
