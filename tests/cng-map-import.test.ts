@@ -377,8 +377,9 @@ describe("Cloud-Native Map import: behaviours no schema can check", () => {
     );
     const layer = result.project.layers[0];
     assert.equal(layer.type, "wms");
-    assert.match(String(layer.source.tiles?.[0]), /LAYERS=topp%3Astates/);
-    assert.match(String(layer.source.tiles?.[0]), /BBOX=\{bbox-epsg-3857\}$/);
+    const [template] = (layer.source.tiles ?? []) as string[];
+    assert.match(template, /LAYERS=topp%3Astates/);
+    assert.match(template, /BBOX=\{bbox-epsg-3857\}$/);
     assert.equal(layer.metadata.service, "wms");
   });
 

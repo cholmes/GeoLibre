@@ -250,7 +250,7 @@ describe("Cloud-Native Map export", () => {
           joins: [{ id: "j", joinLayerId: "b", targetField: "k", joinField: "k" }],
           quickFilters: [
             { id: "q", field: "name", kind: "value" },
-          ] as GeoLibreLayer["quickFilters"],
+          ] as unknown as GeoLibreLayer["quickFilters"],
         }),
       ],
       storymap: { chapters: [] } as unknown as GeoLibreProject["storymap"],
