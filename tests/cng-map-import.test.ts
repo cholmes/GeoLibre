@@ -8,6 +8,7 @@ import {
   type CngMapImportResult,
   type CngMapStatusNote,
 } from "../packages/plugins/src/cng-map-import";
+import { vectorFillColorValue } from "../packages/core/src/vector-color";
 
 /**
  * The spec's own samples, copied into the repository so the suite is hermetic.
@@ -174,6 +175,53 @@ describe("Cloud-Native Map import: the spec's samples", () => {
     const carried = result.project.metadata.cngMap as Record<string, unknown>;
     assert.ok(carried["annotations:features"]);
     assert.equal(carried.license, "CC-BY-4.0");
+  });
+
+  it("imports hurricane-melissa's damage cells with their authored ramp", () => {
+    const result = importCngMap(sample("hurricane-melissa"));
+    const damage = result.project.layers.find((layer) => layer.id === "damage-h3")!;
+
+    // The `interpolate` on `share_damaged` is a classification GeoLibre holds,
+    // so it lands as a graduated renderer rather than the flat default.
+    assert.equal(damage.style.vectorStyleMode, "graduated");
+    assert.equal(damage.style.vectorStyleProperty, "share_damaged");
+    assert.deepEqual(
+      damage.style.vectorStyleStops.map((stop) => [stop.value, stop.color]),
+      [
+        [0, "#fff5eb"],
+        [0.25, "#fdae6b"],
+        [0.5, "#f16913"],
+        [0.75, "#d94801"],
+        [1, "#7f2704"],
+      ],
+    );
+    assert.equal(damage.style.fillOpacity, 0.8);
+    // What the renderers actually paint: the ramp, not the default blue. The
+    // classes are what every GeoLibre graduated layer draws, one colour per
+    // class rather than a continuous blend (see vectorColorExpression).
+    assert.deepEqual(vectorFillColorValue(damage.style), [
+      "step",
+      ["to-number", ["get", "share_damaged"], 0],
+      "#fff5eb",
+      0.25,
+      "#fdae6b",
+      0.5,
+      "#f16913",
+      0.75,
+      "#d94801",
+      1,
+      "#7f2704",
+    ]);
+  });
+
+  it("imports hurricane-melissa's forecast cone behind its advisory filter", () => {
+    const result = importCngMap(sample("hurricane-melissa"));
+    const cone = result.project.layers.find((layer) => layer.id === "forecast-cone")!;
+
+    // The archive holds every advisory's cone; the document draws advisory 80.
+    assert.deepEqual(cone.filterExpression, ["==", ["get", "advisory_seq"], 80]);
+    // Both style layers carry that one filter, so nothing was approximated.
+    assert.equal(hasStatus(result, "forecast-cone", "approximated", "filter"), false);
   });
 
   it("imports hurricane-melissa's parish boundaries outline-only", () => {
@@ -853,5 +901,80 @@ describe("Cloud-Native Map import: deferred stylesheets", () => {
       async () => new Response("nope", { status: 404 }),
     );
     assert.equal(hasStatus(result, "features", "failed", "could not be read"), true);
+  });
+});
+
+describe("Cloud-Native Map import: style-layer filters", () => {
+  /** A one-layer document whose style layers are the given ones. */
+  const filtered = (styleLayers: Record<string, unknown>[]) =>
+    document({
+      layers: [{ id: "features", source: inlineGeoJson, style: { layers: styleLayers } }],
+    });
+
+  const fill = (filter?: unknown[]) => ({
+    id: "body",
+    type: "fill",
+    paint: { "fill-color": "#ff0000" },
+    ...(filter ? { filter } : {}),
+  });
+  const line = (filter?: unknown[]) => ({
+    id: "edge",
+    type: "line",
+    paint: { "line-color": "#00ff00" },
+    ...(filter ? { filter } : {}),
+  });
+
+  it("carries one filter every drawn style layer shares, silently", () => {
+    const result = importCngMap(
+      filtered([fill(["==", ["get", "kind"], "a"]), line(["==", ["get", "kind"], "a"])]),
+    );
+    assert.deepEqual(result.project.layers[0].filterExpression, ["==", ["get", "kind"], "a"]);
+    assert.equal(hasStatus(result, "features", "approximated", "filter"), false);
+  });
+
+  it("narrows the whole layer when only some style layers carry the filter, and says so", () => {
+    const result = importCngMap(filtered([fill(["==", ["get", "kind"], "a"]), line()]));
+    assert.deepEqual(result.project.layers[0].filterExpression, ["==", ["get", "kind"], "a"]);
+    assert.equal(hasStatus(result, "features", "approximated", "1 of the 2"), true);
+  });
+
+  it("applies none of two different filters, and says so", () => {
+    const result = importCngMap(
+      filtered([fill(["==", ["get", "kind"], "a"]), line(["==", ["get", "kind"], "b"])]),
+    );
+    assert.equal(result.project.layers[0].filterExpression, undefined);
+    assert.equal(
+      hasStatus(result, "features", "approximated", "2 different `filter` expressions"),
+      true,
+    );
+  });
+
+  it("ignores the filter on a style layer the author switched off", () => {
+    const result = importCngMap(
+      filtered([
+        fill(["==", ["get", "kind"], "a"]),
+        { ...line(["==", ["get", "kind"], "b"]), layout: { visibility: "none" } },
+      ]),
+    );
+    assert.deepEqual(result.project.layers[0].filterExpression, ["==", ["get", "kind"], "a"]);
+    assert.equal(hasStatus(result, "features", "approximated", "filter"), false);
+  });
+
+  it("reads the filters of a stylesheet it had to fetch", async () => {
+    const result = await materializeCngMapStyles(
+      importCngMap(
+        document({
+          layers: [
+            { id: "features", source: inlineGeoJson, style: { href: "https://example.com/s.json" } },
+          ],
+        }),
+      ),
+      async () =>
+        new Response(
+          JSON.stringify({ layers: [fill(["==", ["get", "kind"], "a"])] }),
+          { status: 200 },
+        ),
+    );
+    assert.deepEqual(result.project.layers[0].filterExpression, ["==", ["get", "kind"], "a"]);
   });
 });

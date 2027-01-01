@@ -1204,6 +1204,10 @@ function convertLayer(layer: CngLayer, context: LayerContext): GeoLibreLayer | n
   const style = buildStyle(layer, context);
   const popup = buildPopup(layer);
   const bbox = readBbox(layer.bbox);
+  // A referenced stylesheet's filters are read in the same place its paint is,
+  // once it has been fetched (see materializeCngMapStyles).
+  const filtered = readStyleLayerFilter(layer.style?.layers?.filter(isRecord) ?? []);
+  if (filtered.note) report(layer.id, "approximated", filtered.note);
 
   if (layer.highlight === true) {
     report(
@@ -1248,6 +1252,7 @@ function convertLayer(layer: CngLayer, context: LayerContext): GeoLibreLayer | n
     ...(built.sourcePath ? { sourcePath: built.sourcePath } : {}),
     ...(built.geojson ? { geojson: built.geojson } : {}),
     ...(popup ? { popup } : {}),
+    ...(filtered.filter ? { filterExpression: filtered.filter } : {}),
   };
 
   const descriptive = buildDescriptiveMetadata(layer);
@@ -1312,6 +1317,68 @@ function applyStyleLayers(
     return base;
   }
   return read.apply(base);
+}
+
+/**
+ * The feature filter the layer draws behind, read from its style layers'
+ * `filter` members.
+ *
+ * A document narrows a delivery this way — the Melissa sample draws one
+ * advisory's cone out of an archive of eighty — and GeoLibre holds the same
+ * thing per layer as {@link GeoLibreLayer.filterExpression}, a boolean MapLibre
+ * expression every renderer composes into the layers it draws. Without this the
+ * whole archive drew stacked.
+ *
+ * GeoLibre holds one filter per layer where a style holds one per style layer,
+ * so the reading is:
+ *
+ * - Every drawn style layer carrying the same filter (the cone's fill and edge)
+ *   is that filter exactly, and nothing is reported.
+ * - One filter, but only on some of them, still narrows the whole layer —
+ *   labels included — which is reported.
+ * - Two or more different filters cannot be held at all. Applying either would
+ *   hide features the other draws, so none is applied and the layer draws every
+ *   feature, which is reported.
+ *
+ * A style layer the author switched off is not read, as its paint is not.
+ *
+ * @param styleLayers - The layer's style layers.
+ * @returns The filter to apply, and what to confess about it.
+ */
+function readStyleLayerFilter(styleLayers: Record<string, unknown>[]): {
+  filter?: unknown[];
+  note?: string;
+} {
+  const drawn = styleLayers.filter(
+    (styleLayer) =>
+      !(isRecord(styleLayer.layout) && styleLayer.layout.visibility === "none") &&
+      nonEmptyString(styleLayer.type),
+  );
+  const filters = drawn.map((styleLayer) =>
+    Array.isArray(styleLayer.filter) && styleLayer.filter.length > 0
+      ? (styleLayer.filter as unknown[])
+      : null,
+  );
+  const distinct = new Map<string, unknown[]>();
+  for (const filter of filters) {
+    if (filter) distinct.set(JSON.stringify(filter), filter);
+  }
+  if (distinct.size === 0) return {};
+  if (distinct.size > 1) {
+    return {
+      note: `the style layers carry ${distinct.size} different \`filter\` expressions, and GeoLibre holds one filter per layer; none was applied, so every feature draws`,
+    };
+  }
+  const [filter] = distinct.values();
+  const unfiltered = filters.filter((entry) => entry === null).length;
+  return {
+    filter,
+    ...(unfiltered > 0
+      ? {
+          note: `the \`filter\` on ${filters.length - unfiltered} of the ${filters.length} drawn style layers now narrows the whole layer, the other ${unfiltered} included: GeoLibre holds one filter per layer`,
+        }
+      : {}),
+  };
 }
 
 /** A layer's symbology: the vendor payload if present, else the MapLibre style. */
@@ -1390,15 +1457,21 @@ export async function materializeCngMapStyles(
       const sheet: unknown = await response.json();
       const layers = isRecord(sheet) && Array.isArray(sheet.layers) ? sheet.layers : [];
       const merged = mergeStyleLayers(layers.filter(isRecord), pending.patch ?? []);
+      const report: Reporter = (id, status, reason) => {
+        result.statuses.push({ layerId: id, status, ...(reason ? { reason } : {}) });
+      };
       layer.style = applyStyleLayers(
         layer.style,
         merged,
         pending.layerId,
-        (id, status, reason) => {
-          result.statuses.push({ layerId: id, status, ...(reason ? { reason } : {}) });
-        },
+        report,
         result.project.mapView.zoom,
       );
+      // The fetched sheet carries the filters too, which the synchronous pass
+      // had nothing to read.
+      const filtered = readStyleLayerFilter(merged);
+      if (filtered.filter) layer.filterExpression = filtered.filter;
+      if (filtered.note) report(pending.layerId, "approximated", filtered.note);
     } catch (error) {
       result.statuses.push({
         layerId: pending.layerId,
