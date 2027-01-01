@@ -104,16 +104,34 @@ export interface MapboxStyleImportResult {
   matchedLayerCount: number;
 }
 
+/** What the reader knows about where the style is being applied. */
+export interface MapboxStyleImportOptions {
+  /**
+   * The zoom a zoom-driven paint value is read at, since a GeoLibre layer style
+   * holds one width rather than a curve. A map document's opening zoom is the
+   * one worth passing: it is the width the reader sees first. Left out, each
+   * layer's own zoom window decides, and failing that the expression's stops.
+   */
+  zoom?: number;
+}
+
 /** A minimal structural view of a Mapbox GL layer, so tests need no full spec. */
 interface RawStyleLayer {
   metadata?: unknown;
   id?: unknown;
   type?: unknown;
+  source?: unknown;
+  "source-layer"?: unknown;
   paint?: Record<string, unknown> | null;
   layout?: Record<string, unknown> | null;
   filter?: unknown;
   minzoom?: unknown;
   maxzoom?: unknown;
+}
+
+/** What a layer draws from, for asking whether two layers draw the same features. */
+function sourceKey(layer: RawStyleLayer): string {
+  return JSON.stringify([layer.source ?? null, layer["source-layer"] ?? null]);
 }
 
 /** The recovered color renderer for one color paint property. */
@@ -646,15 +664,160 @@ function applyProportional(
   patch.proportionalSizeMaxRadius = parsed.maxRadius;
 }
 
+/** The spec default for `line-width`, what a line draws at when its paint names none. */
+const SPEC_DEFAULT_LINE_WIDTH = 1;
+
+/** Whether an expression input is `["zoom"]`. */
+function isZoomInput(node: unknown): boolean {
+  const array = asArray(node);
+  return array !== null && array.length === 1 && array[0] === "zoom";
+}
+
+/** The `[stop, value]` pairs of an interpolate body, or null when any one is not a number. */
+function numberStops(body: unknown[]): { stop: number; value: number }[] | null {
+  if (body.length < 2 || body.length % 2 !== 0) return null;
+  const stops: { stop: number; value: number }[] = [];
+  for (let index = 0; index + 1 < body.length; index += 2) {
+    const stop = asFiniteNumber(body[index]);
+    const value = asFiniteNumber(body[index + 1]);
+    if (stop === null || value === null) return null;
+    stops.push({ stop, value });
+  }
+  return stops;
+}
+
+/**
+ * The curve base of an interpolation type: 1 for `linear`, the named base for
+ * `exponential`. `cubic-bezier` is read as linear, which is as much as one
+ * number at one zoom can say about it. Null for anything else.
+ */
+function interpolationBase(node: unknown): number | null {
+  const array = asArray(node);
+  if (!array) return null;
+  if (array[0] === "linear" || array[0] === "cubic-bezier") return 1;
+  if (array[0] !== "exponential") return null;
+  const base = asFiniteNumber(array[1]);
+  return base === null || base <= 0 ? null : base;
+}
+
+/** The middle of a set of zoom stops, or of the whole layer window when there are none. */
+function stopsMidpoint(stops: number[]): number {
+  if (stops.length === 0) return (MIN_LAYER_ZOOM + MAX_LAYER_ZOOM) / 2;
+  return (Math.min(...stops) + Math.max(...stops)) / 2;
+}
+
+/** An `["interpolate", type, ["zoom"], ...]` read at one zoom, as MapLibre draws it there. */
+function interpolateZoomAt(array: unknown[], zoom: number): number | null {
+  const stops = numberStops(array.slice(3));
+  const base = interpolationBase(array[1]);
+  if (!stops || base === null) return null;
+  const last = stops[stops.length - 1];
+  if (zoom <= stops[0].stop) return stops[0].value;
+  if (zoom >= last.stop) return last.value;
+  for (let index = 0; index + 1 < stops.length; index += 1) {
+    const from = stops[index];
+    const to = stops[index + 1];
+    if (zoom < from.stop || zoom > to.stop) continue;
+    const span = to.stop - from.stop;
+    if (span <= 0) return to.value;
+    const progress =
+      base === 1
+        ? (zoom - from.stop) / span
+        : (Math.pow(base, zoom - from.stop) - 1) / (Math.pow(base, span) - 1);
+    return from.value + progress * (to.value - from.value);
+  }
+  return null;
+}
+
+/** A `["step", ["zoom"], base, z1, v1, ...]` read at one zoom. */
+function stepZoomAt(array: unknown[], zoom: number): number | null {
+  let value = asFiniteNumber(array[2]);
+  if (value === null) return null;
+  for (let index = 3; index + 1 < array.length; index += 2) {
+    const stop = asFiniteNumber(array[index]);
+    const next = asFiniteNumber(array[index + 1]);
+    if (stop === null || next === null) return null;
+    if (zoom >= stop) value = next;
+  }
+  return value;
+}
+
+/**
+ * A zoom-driven width read at one zoom, with the zoom it was read at. `zoom` is
+ * the caller's representative zoom; without one the expression's own stops
+ * decide, since they say which zooms the width was authored for.
+ */
+function widthAtZoom(
+  array: unknown[],
+  zoom: number | null,
+): { width: number; zoom: number } | null {
+  if (array[0] === "interpolate" && isZoomInput(array[2])) {
+    const stops = numberStops(array.slice(3));
+    if (!stops) return null;
+    const at = zoom ?? stopsMidpoint(stops.map((stop) => stop.stop));
+    const width = interpolateZoomAt(array, at);
+    return width === null ? null : { width, zoom: at };
+  }
+  if (array[0] === "step" && isZoomInput(array[1])) {
+    const stops: number[] = [];
+    for (let index = 3; index + 1 < array.length; index += 2) {
+      const stop = asFiniteNumber(array[index]);
+      if (stop === null) return null;
+      stops.push(stop);
+    }
+    const at = zoom ?? stopsMidpoint(stops);
+    const width = stepZoomAt(array, at);
+    return width === null ? null : { width, zoom: at };
+  }
+  return null;
+}
+
+/**
+ * The one width a feature-driven expression falls back to: a `step`'s base
+ * output, a `match`'s or `case`'s final output. Null when that output is not a
+ * number, which no single width can stand in for.
+ */
+function fallbackWidth(array: unknown[]): number | null {
+  if (array[0] === "step") return asFiniteNumber(array[2]);
+  if (array[0] === "match" || array[0] === "case") {
+    return asFiniteNumber(array[array.length - 1]);
+  }
+  return null;
+}
+
+/** Widths and zooms read off an expression are rounded, so notes stay readable. */
+function roundHundredths(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * A `line-width` in pixels at one zoom: a literal, the exporter's simplestyle
+ * lookup, or a zoom-driven `interpolate`/`step`. `undefined` reads as the spec
+ * default. Null when the width varies by feature, or is not a width at all.
+ */
+function readLineWidthPixels(value: unknown, zoom: number | null): number | null {
+  if (value === undefined) return SPEC_DEFAULT_LINE_WIDTH;
+  const flat = asLayerNumber(value, "stroke-width");
+  if (flat !== null) return flat;
+  const array = asArray(value);
+  if (!array) return null;
+  return widthAtZoom(array, zoom)?.width ?? null;
+}
+
 /**
  * Recover a `line-width` paint value: a plain number is a pixel width; the
  * exporter's zoom-driven `["interpolate", ["exponential", 2], ["zoom"], 0, w0,
- * 24, w24]` is a "map units" (meters) width, reversed via the zoom-0 stop.
+ * 24, w24]` is a "map units" (meters) width, reversed via the zoom-0 stop. Any
+ * other zoom-driven `interpolate` or `step` is read at `zoom`, so the layer
+ * gets the width MapLibre draws there rather than none at all; a width driven
+ * by a feature property falls back to the expression's own fallback output.
+ * Both are approximations, and each says so.
  */
 function parseLineWidth(
   value: unknown,
   patch: Partial<Omit<LayerStyle, "labels">>,
   warnings: string[],
+  zoom: number | null,
 ): void {
   const flat = asLayerNumber(value, "stroke-width");
   if (flat !== null) {
@@ -687,6 +850,25 @@ function parseLineWidth(
         return;
       }
     }
+  }
+  // A negative width is not one MapLibre draws, so it is left unread rather than applied.
+  const zoomed = array ? widthAtZoom(array, zoom) : null;
+  if (zoomed && zoomed.width >= 0) {
+    patch.strokeWidth = roundHundredths(zoomed.width);
+    patch.strokeWidthUnit = "pixels";
+    warnings.push(
+      `The line width changes with zoom, which the layer style cannot hold; it was read at zoom ${roundHundredths(zoomed.zoom)} as ${roundHundredths(zoomed.width)} px.`,
+    );
+    return;
+  }
+  const fallback = array ? fallbackWidth(array) : null;
+  if (fallback !== null && fallback >= 0) {
+    patch.strokeWidth = fallback;
+    patch.strokeWidthUnit = "pixels";
+    warnings.push(
+      `The line width varies by feature, which the layer style cannot hold; it was read as the expression's own fallback of ${roundHundredths(fallback)} px.`,
+    );
+    return;
   }
   warnings.push(
     "A line width expression could not be read; the layer keeps its current stroke width.",
@@ -1052,6 +1234,56 @@ function applyStackedZoomRange(
   patch.maxZoom = Math.max(...ranges.map((range) => range.max));
 }
 
+/**
+ * The zoom a zoom-driven paint value is read at: the caller's own (a map
+ * document's opening zoom, say), else the middle of the layer's declared zoom
+ * window, else null for the reader to fall back on the expression's own stops.
+ */
+function representativeZoom(layer: RawStyleLayer, given: number | undefined): number | null {
+  if (given !== undefined) {
+    const clamped = clampZoom(given);
+    if (clamped !== null) return clamped;
+  }
+  const min = clampZoom(layer.minzoom);
+  const max = clampZoom(layer.maxzoom);
+  if (min === null && max === null) return null;
+  return ((min ?? MIN_LAYER_ZOOM) + (max ?? MAX_LAYER_ZOOM)) / 2;
+}
+
+/**
+ * The top line of a casing pair: two drawn line layers over one source where the
+ * lower draws wider than the upper in a single flat colour. That is a casing,
+ * the dark halo under a line, and MapLibre paints the upper line over it. Taking
+ * the lower one (which document order makes the bottom-most) would import the
+ * halo's width and colour as the whole symbology, so the upper one is read
+ * instead and the casing is reported dropped.
+ *
+ * Deliberately narrow: only a pair, only over one source, and only with the
+ * widths settled. Anything looser would start reordering ordinary stacks of
+ * lines, which are read bottom-most-first everywhere else here.
+ */
+function casingPair(
+  lines: RawStyleLayer[],
+  zoom: number | undefined,
+): { top: RawStyleLayer; casing: RawStyleLayer } | null {
+  const drawn = lines.filter(isDrawn);
+  if (drawn.length !== 2) return null;
+  const [casing, top] = drawn;
+  if (sourceKey(casing) !== sourceKey(top)) return null;
+  // A casing is one flat colour under the line that carries the data's colour.
+  if (asString((casing.paint ?? {})["line-color"]) === null) return null;
+  const casingWidth = readLineWidthPixels(
+    (casing.paint ?? {})["line-width"],
+    representativeZoom(casing, zoom),
+  );
+  const topWidth = readLineWidthPixels(
+    (top.paint ?? {})["line-width"],
+    representativeZoom(top, zoom),
+  );
+  if (casingWidth === null || topWidth === null || casingWidth <= topWidth) return null;
+  return { top, casing };
+}
+
 /** Build the label patch from a `symbol` layer's layout/paint. */
 function parseLabelLayer(layer: RawStyleLayer, warnings: string[]): Partial<LabelStyle> {
   const layout = layer.layout ?? {};
@@ -1150,10 +1382,18 @@ function parseLabelLayer(layer: RawStyleLayer, warnings: string[]): Partial<Labe
  * layer at full opacity. Re-importing a style from a layer whose opacity was not
  * 1 collapses the two into one value (the visual result is unchanged).
  *
+ * Where a style draws a line twice, a wide flat casing under the line that
+ * carries the colour, the upper line is read and the casing reported dropped;
+ * see {@link casingPair}.
+ *
  * @param input Parsed style JSON (an object with a `layers` array).
+ * @param options Reading context: the zoom a zoom-driven width is read at.
  * @returns The recovered {@link LayerStyle} patch, label patch, and warnings.
  */
-export function parseMapboxStyle(input: unknown): MapboxStyleImportResult {
+export function parseMapboxStyle(
+  input: unknown,
+  options: MapboxStyleImportOptions = {},
+): MapboxStyleImportResult {
   const warnings: string[] = [];
   const patch: Partial<Omit<LayerStyle, "labels">> = {};
   let labels: Partial<LabelStyle> | null = null;
@@ -1193,7 +1433,10 @@ export function parseMapboxStyle(input: unknown): MapboxStyleImportResult {
 
   const rawExtrusion = firstOfType("fill-extrusion");
   const rawFill = firstOfType("fill");
-  const rawLine = firstOfType("line");
+  // A casing pair is read top line first, the one a reader actually sees. Only
+  // when the line classes were not combined as rules, which keeps every colour.
+  const casing = builtRules(stackedLine) ? null : casingPair(byType("line"), options.zoom);
+  const rawLine = casing?.top ?? firstOfType("line");
   const rawCircle = firstOfType("circle");
   const rawHeatmap = firstOfType("heatmap");
 
@@ -1338,7 +1581,7 @@ export function parseMapboxStyle(input: unknown): MapboxStyleImportResult {
       }
     }
     if (paint["line-width"] !== undefined) {
-      parseLineWidth(paint["line-width"], patch, warnings);
+      parseLineWidth(paint["line-width"], patch, warnings, representativeZoom(line, options.zoom));
     }
     // Check the line layers this import reads: every drawn class of a stack it
     // combined into rules, otherwise the one `line` above (which is also what
@@ -1550,6 +1793,10 @@ export function parseMapboxStyle(input: unknown): MapboxStyleImportResult {
       // A stack only applies when at least one class is drawn, so the representative is drawn.
       warnings.push(
         `The style's multiple ${type} layers were combined as rules; paint properties other than color come from the bottom-most drawn layer.`,
+      );
+    } else if (type === "line" && casing) {
+      warnings.push(
+        "The style draws the lines twice, a casing under the line; only the top drawn layer was imported, and the casing below it was dropped.",
       );
     } else {
       // With nothing drawn anywhere in the style, a hidden layer still speaks (nothing stands

@@ -74,6 +74,7 @@ export {
 export {
   applyMapboxStyleImport,
   parseMapboxStyle,
+  type MapboxStyleImportOptions,
   type MapboxStyleImportResult,
 } from "./mapbox-style-import";
 export { buildGeoLibreQueryStyle, geoLibreStyleSourceName } from "./query-param-style";

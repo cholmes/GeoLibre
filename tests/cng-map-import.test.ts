@@ -150,7 +150,20 @@ describe("Cloud-Native Map import: the spec's samples", () => {
       "Saffir–Simpson category",
     );
 
-    // Styles come through the shared MapLibre-style reader.
+    // Styles come through the shared MapLibre-style reader. The best track is drawn twice, a
+    // wide flat casing under the colour-by-intensity line, so the top line is what imports: its
+    // width read at the document's opening zoom, not the casing's.
+    const track = result.project.layers.find((layer) => layer.id === "best-track")!;
+    assert.equal(track.style.strokeWidthUnit, "pixels");
+    assert.ok(track.style.strokeWidth > 2 && track.style.strokeWidth < 3.5);
+    assert.equal(track.style.vectorStyleMode, "expression");
+    assert.match(track.style.vectorStyleExpression, /"SS"/);
+    assert.equal(
+      hasStatus(result, "best-track", "approximated", "casing below it was dropped"),
+      true,
+    );
+    assert.equal(hasStatus(result, "best-track", "approximated", "could not be read"), false);
+
     assert.equal(cone.style.fillColor, "#8ecae6");
     assert.equal(
       result.project.layers.find((layer) => layer.id === "parishes")!.style.labels.enabled,
@@ -665,6 +678,73 @@ describe("Cloud-Native Map import: behaviours no schema can check", () => {
   it("rejects anything that is not a map document", () => {
     assert.throws(() => importCngMap('{"type":"FeatureCollection"}'), /Cloud-Native Map/);
     assert.throws(() => importCngMap('{"type":"Map"}'), /map_version/);
+  });
+
+  it("imports the top line of a casing pair at the document's opening zoom", () => {
+    // A casing pair: a wide flat line under the one carrying the data's colour. Importing the
+    // lower one would draw the track far wider and darker than every other client.
+    const result = importCngMap(
+      document({
+        view: { center: [0, 0], zoom: 6 },
+        layers: [
+          {
+            id: "track",
+            source: inlineGeoJson,
+            style: {
+              layers: [
+                {
+                  id: "track-casing",
+                  type: "line",
+                  "source-layer": "track",
+                  paint: {
+                    "line-color": "#0b1020",
+                    "line-width": ["interpolate", ["linear"], ["zoom"], 4, 3.5, 10, 8],
+                    "line-opacity": 0.6,
+                  },
+                },
+                {
+                  id: "track-line",
+                  type: "line",
+                  "source-layer": "track",
+                  paint: {
+                    "line-color": [
+                      "step",
+                      ["to-number", ["get", "SS"], 0],
+                      "#9ecae1",
+                      3,
+                      "#fd8d3c",
+                    ],
+                    "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 10, 5],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+
+    const track = result.project.layers[0];
+    // The top layer's paint wins: its graduated colour, its width, and not the casing's opacity.
+    assert.equal(track.style.vectorStyleMode, "graduated");
+    assert.equal(track.style.vectorStyleProperty, "SS");
+    assert.equal(track.style.strokeOpacity, 1);
+    // MapLibre draws the top line 3 px at zoom 6, where the document opens.
+    assert.equal(track.style.strokeWidth, 3);
+    assert.equal(track.style.strokeWidthUnit, "pixels");
+    assert.equal(
+      hasStatus(result, "track", "approximated", "the casing below it was dropped"),
+      true,
+    );
+    assert.equal(
+      hasStatus(result, "track", "approximated", "it was read at zoom 6 as 3 px"),
+      true,
+    );
+    // The old reading, a width expression it gave up on, is gone.
+    assert.equal(
+      hasStatus(result, "track", "approximated", "keeps its current stroke width"),
+      false,
+    );
   });
 
   it("applies a geolibre:style payload verbatim rather than translating it", () => {

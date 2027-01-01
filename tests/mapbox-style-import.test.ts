@@ -1063,25 +1063,38 @@ describe("parseMapboxStyle imports hand-written styles", () => {
     ]);
   });
 
-  it("checks only the line layer it imports when unfiltered layers are not combined", () => {
-    // Without filters the layers do not combine into rules: only the first drawn line is
-    // imported, so the second one's dashes neither apply nor are reported.
+  it("imports the top line of a casing pair and checks only that layer", () => {
+    // Without filters the layers do not combine into rules. The lower one is a wide flat
+    // casing, so the line drawn over it is imported, and the casing's own paint neither
+    // applies nor is reported.
     const result = parseMapboxStyle({
       version: 8,
       layers: [
-        { id: "casing", type: "line", paint: { "line-color": "#0b3a57", "line-width": 6 } },
+        {
+          id: "casing",
+          type: "line",
+          source: "s",
+          paint: { "line-color": "#0b3a57", "line-width": 6, "line-offset": 3 },
+        },
         {
           id: "stroke",
           type: "line",
+          source: "s",
           paint: { "line-color": "#8be6ff", "line-width": 1, "line-dasharray": [2, 1] },
         },
       ],
     });
-    assert.equal(result.style.strokeColor, "#0b3a57");
-    assert.deepEqual(result.style.strokeDash, []);
+    assert.equal(result.style.strokeColor, "#8be6ff");
+    assert.equal(result.style.strokeWidth, 1);
+    assert.deepEqual(result.style.strokeDash, [2, 1]);
     assert.equal(
-      result.warnings.some((warning) => warning.includes("dash")),
+      result.warnings.some((warning) => warning.includes("offset")),
       false,
+    );
+    assert.ok(
+      result.warnings.includes(
+        "The style draws the lines twice, a casing under the line; only the top drawn layer was imported, and the casing below it was dropped.",
+      ),
     );
   });
 
@@ -1513,7 +1526,7 @@ describe("parseMapboxStyle imports hand-written styles", () => {
     assert.equal(result.style.fillColor, "#999999");
   });
 
-  it("warns instead of misreading a zoom width that does not start at zoom 0", () => {
+  it("reads a zoom width that does not start at zoom 0 in pixels, not as meters", () => {
     const external = {
       version: 8,
       sources: {},
@@ -1530,10 +1543,117 @@ describe("parseMapboxStyle imports hand-written styles", () => {
       ],
     };
     const result = parseMapboxStyle(external);
-    // A first stop of zoom 5 (not 0) is not a GeoLibre meters width.
-    assert.equal(result.style.strokeWidthUnit, undefined);
+    // A first stop of zoom 5 (not 0) is not a GeoLibre meters width. With no zoom given and no
+    // zoom window on the layer, the curve is read in the middle of its own stops, zoom 7.5.
+    assert.equal(result.style.strokeWidthUnit, "pixels");
+    assert.equal(result.style.strokeWidth, 2.9);
+    assert.ok(
+      result.warnings.includes(
+        "The line width changes with zoom, which the layer style cannot hold; it was read at zoom 7.5 as 2.9 px.",
+      ),
+    );
+  });
+
+  it("reads a zoom width at the zoom the caller gives", () => {
+    const external = {
+      version: 8,
+      sources: {},
+      layers: [
+        {
+          id: "line",
+          type: "line",
+          source: "s",
+          paint: {
+            "line-color": "#000000",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 10, 5],
+          },
+        },
+      ],
+    };
+    assert.equal(parseMapboxStyle(external, { zoom: 6 }).style.strokeWidth, 3);
+    assert.equal(parseMapboxStyle(external, { zoom: 10 }).style.strokeWidth, 5);
+    // Outside the stops the end values hold, as MapLibre draws them.
+    assert.equal(parseMapboxStyle(external, { zoom: 0 }).style.strokeWidth, 2);
+    assert.equal(parseMapboxStyle(external, { zoom: 22 }).style.strokeWidth, 5);
+  });
+
+  it("reads a zoom step width at the representative zoom", () => {
+    const result = parseMapboxStyle(
+      {
+        version: 8,
+        layers: [
+          {
+            id: "line",
+            type: "line",
+            source: "s",
+            paint: { "line-width": ["step", ["zoom"], 1, 8, 4, 12, 9] },
+          },
+        ],
+      },
+      { zoom: 9 },
+    );
+    assert.equal(result.style.strokeWidth, 4);
+    assert.equal(result.style.strokeWidthUnit, "pixels");
+  });
+
+  it("falls back to a feature-driven width's own fallback output", () => {
+    const result = parseMapboxStyle({
+      version: 8,
+      layers: [
+        {
+          id: "line",
+          type: "line",
+          source: "s",
+          paint: {
+            "line-width": ["match", ["get", "rank"], "major", 6, "minor", 2, 3],
+          },
+        },
+      ],
+    });
+    assert.equal(result.style.strokeWidth, 3);
+    assert.equal(result.style.strokeWidthUnit, "pixels");
+    assert.ok(
+      result.warnings.includes(
+        "The line width varies by feature, which the layer style cannot hold; it was read as the expression's own fallback of 3 px.",
+      ),
+    );
+  });
+
+  it("reads a zoom width in the middle of the layer's own zoom window", () => {
+    const result = parseMapboxStyle({
+      version: 8,
+      layers: [
+        {
+          id: "line",
+          type: "line",
+          source: "s",
+          minzoom: 6,
+          maxzoom: 10,
+          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 0, 0, 16, 16] },
+        },
+      ],
+    });
+    assert.equal(result.style.strokeWidth, 8);
+  });
+
+  it("still warns on a width expression it cannot read at all", () => {
+    const result = parseMapboxStyle({
+      version: 8,
+      layers: [
+        {
+          id: "line",
+          type: "line",
+          source: "s",
+          paint: { "line-width": ["*", ["get", "rank"], 2] },
+        },
+      ],
+    });
     assert.equal(result.style.strokeWidth, undefined);
-    assert.ok(result.warnings.some((w) => /line width/.test(w)));
+    assert.ok(
+      result.warnings.includes(
+        "A line width expression could not be read; the layer keeps its current stroke width.",
+      ),
+    );
   });
 
   it("warns on a data-driven circle radius it cannot flatten", () => {

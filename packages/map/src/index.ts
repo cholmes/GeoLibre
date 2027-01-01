@@ -259,6 +259,7 @@ export { geoLibreStyleSourceName } from "./query-style-source-name";
 export {
   applyMapboxStyleImport,
   parseMapboxStyle,
+  type MapboxStyleImportOptions,
   type MapboxStyleImportResult,
 } from "./mapbox-style-import";
 export { loadMarkerSvgImage, markerIconSizeValue, renderMarkerCanvas } from "./markers";

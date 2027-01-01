@@ -16,7 +16,11 @@
  */
 
 import type { LayerStyle } from "@geolibre/core";
-import { applyMapboxStyleImport, parseMapboxStyle } from "./mapbox-style-import";
+import {
+  applyMapboxStyleImport,
+  parseMapboxStyle,
+  type MapboxStyleImportOptions,
+} from "./mapbox-style-import";
 import { applySldImport, parseSld } from "./sld-import";
 import { applyQmlImport, parseQml } from "./qml-import";
 import { applyLyrxImport, isLyrxDocument, parseLyrx } from "./lyrx-import";
@@ -92,7 +96,10 @@ export interface ImportedStyleError {
  * Mapbox style's source binding is deliberately ignored: importing dresses the chosen layer,
  * wherever the style's author happened to point it.
  */
-export function importStyleText(text: string): ImportedStyle | ImportedStyleError {
+export function importStyleText(
+  text: string,
+  options: MapboxStyleImportOptions = {},
+): ImportedStyle | ImportedStyleError {
   // Only the first non-whitespace character decides. A Mapbox style is free to carry `<` inside a
   // label expression, and reading that as XML would hand the document to the wrong parser. Matched
   // rather than `trimStart().startsWith("<")` so a multi-megabyte catalog style is not copied whole
@@ -131,6 +138,6 @@ export function importStyleText(text: string): ImportedStyle | ImportedStyleErro
     return read(result, result.matchedCount, (base) => applyLyrxImport(base, result));
   }
 
-  const result = parseMapboxStyle(parsed);
+  const result = parseMapboxStyle(parsed, options);
   return read(result, result.matchedLayerCount, (base) => applyMapboxStyleImport(base, result));
 }

@@ -854,6 +854,7 @@ export function importCngMap(
       pendingStyles,
       hasBasemap: Boolean(document.basemap),
       isBasemap: basemapIds.has(layer.id),
+      viewZoom: project.mapView.zoom,
       reported,
     });
     if (!converted) continue;
@@ -1145,6 +1146,8 @@ interface LayerContext {
   hasBasemap: boolean;
   /** Whether this layer is the document's basemap, promoted to the bottom overlay. */
   isBasemap: boolean;
+  /** The document's opening zoom, which a zoom-driven style width is read at. */
+  viewZoom: number;
   /** Layer ids something other than `loaded` was already said about. */
   reported: Set<string>;
 }
@@ -1286,6 +1289,7 @@ function absolutizeSources(layer: CngLayer, base: string | null): CngLayer {
  * @param styleLayers - The style layers to read.
  * @param layerId - The document layer, for the status report.
  * @param report - The reporter.
+ * @param zoom - The document's opening zoom, which a zoom-driven width is read at.
  * @returns The next style; `base` unchanged when nothing matched.
  */
 function applyStyleLayers(
@@ -1293,10 +1297,11 @@ function applyStyleLayers(
   styleLayers: Record<string, unknown>[],
   layerId: string,
   report: Reporter,
+  zoom: number,
 ): LayerStyle {
   // The reader takes text because the format comes from the content; a bound
   // document (`{ layers: [...] }`) is the Layer Style profile minus its envelope.
-  const read = importStyleText(JSON.stringify({ layers: styleLayers }));
+  const read = importStyleText(JSON.stringify({ layers: styleLayers }), { zoom });
   for (const warning of new Set(read.warnings)) report(layerId, "approximated", warning);
   if (!read.ok) {
     report(
@@ -1317,7 +1322,7 @@ function buildStyle(layer: CngLayer, context: LayerContext): LayerStyle {
   let style: LayerStyle = { ...DEFAULT_LAYER_STYLE };
   const inline = layer.style?.layers?.filter(isRecord) ?? [];
   if (inline.length > 0) {
-    style = applyStyleLayers(style, inline, layer.id, context.report);
+    style = applyStyleLayers(style, inline, layer.id, context.report, context.viewZoom);
   }
   if (nonEmptyString(layer.style?.href)) {
     context.pendingStyles.push({
@@ -1385,9 +1390,15 @@ export async function materializeCngMapStyles(
       const sheet: unknown = await response.json();
       const layers = isRecord(sheet) && Array.isArray(sheet.layers) ? sheet.layers : [];
       const merged = mergeStyleLayers(layers.filter(isRecord), pending.patch ?? []);
-      layer.style = applyStyleLayers(layer.style, merged, pending.layerId, (id, status, reason) => {
-        result.statuses.push({ layerId: id, status, ...(reason ? { reason } : {}) });
-      });
+      layer.style = applyStyleLayers(
+        layer.style,
+        merged,
+        pending.layerId,
+        (id, status, reason) => {
+          result.statuses.push({ layerId: id, status, ...(reason ? { reason } : {}) });
+        },
+        result.project.mapView.zoom,
+      );
     } catch (error) {
       result.statuses.push({
         layerId: pending.layerId,
