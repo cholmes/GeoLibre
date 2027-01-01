@@ -604,6 +604,9 @@ describe("Cloud-Native Map export: the spec style beside the vendor payload", ()
         url: "pmtiles://https://e.com/parcels.pmtiles",
         sourceLayers: ["parcels"],
       },
+      // What the vector-tile backfill writes back once the layer's tiles
+      // settle, and the only thing that establishes a tiled layer's geometry.
+      metadata: { geometryType: "polygon" },
       style: { ...DEFAULT_LAYER_STYLE, fillColor: "#e8c88f", strokeColor: "#9a6b3f", ...style },
     });
 
@@ -717,6 +720,53 @@ describe("Cloud-Native Map export: the spec style beside the vendor payload", ()
     for (const entry of document.layers?.[0].style?.layers ?? []) {
       assert.deepEqual(entry.filter, ["==", ["get", "zone"], "R1"]);
     }
+  });
+
+  it("writes no fill for a tiled line layer whose tiles said so", () => {
+    // The best track: a line delivery whose `fillOpacity` is the 1 GeoLibre
+    // gives line geometry and never draws. MapLibre closes a LineString into a
+    // ring to fill it, so a fill layer here draws a wedge across the map.
+    const { document, dropped } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "track",
+            type: "pmtiles",
+            source: {
+              type: "pmtiles",
+              url: "pmtiles://https://e.com/track.pmtiles",
+              sourceLayers: ["track"],
+            },
+            metadata: { geometryType: "line" },
+            style: {
+              ...DEFAULT_LAYER_STYLE,
+              strokeColor: "#c0392b",
+              fillColor: "#c0392b",
+              fillOpacity: 1,
+            },
+          }),
+        ],
+      }),
+    );
+
+    assert.deepEqual(
+      document.layers?.[0].style?.layers?.map((entry) => entry.type),
+      ["line"],
+    );
+    // Nothing was lost: GeoLibre draws no fill for line features either.
+    assert.equal(noteFor(dropped, "style.fill"), undefined);
+  });
+
+  it("writes no fill for a tiled layer whose geometry nothing establishes, and says so", () => {
+    const { document, dropped } = exportCngMap(
+      project({ layers: [layer({ ...parcels(), metadata: {} })] }),
+    );
+
+    assert.deepEqual(
+      document.layers?.[0].style?.layers?.map((entry) => entry.type),
+      ["line"],
+    );
+    assert.match(noteFor(dropped, "style.fill")?.message ?? "", /establishes that its features are/);
   });
 
   it("still confesses a symbology the spec style cannot hold", () => {

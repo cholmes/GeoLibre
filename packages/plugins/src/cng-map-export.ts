@@ -18,6 +18,7 @@ import {
   DEFAULT_LAYER_STYLE,
   dominantGeometry,
   redactCredentials,
+  type DominantGeometry,
   type GeoLibreLayer,
   type GeoLibreProject,
   type LayerGroup,
@@ -301,7 +302,7 @@ function buildStyle(
     return carried as CngStyle;
   }
   if (!DATA_SOURCE_TYPES.has(layer.type)) return undefined;
-  const compiled = compile?.(layer) ?? flatStyleLayers(layer);
+  const compiled = compile?.(layer) ?? flatStyleLayers(layer, dropped);
   if (compiled && compiled.length > 0) return { layers: compiled };
   note(
     dropped,
@@ -328,15 +329,49 @@ function buildStyle(
  * and keeps the confession, rather than writing a flat colour that silently
  * misrepresents it.
  *
- * Which layers are written follows the geometry when the features are at hand,
- * and otherwise what the style draws: a tiled source's geometry is not known
- * here, so a visible fill and a visible stroke are both written and the reader
- * applies whichever its data has.
+ * Which layers are written follows the layer's geometry, and a fill is written
+ * only where that geometry is known to be polygonal. MapLibre closes a
+ * LineString into a ring to fill it, so a fill written over a line delivery
+ * draws a wedge across the map in any reader that honours the style — which a
+ * line layer's own `fillOpacity`, a field GeoLibre never draws for it, is
+ * enough to ask for. When the geometry cannot be established the fill is left
+ * out and confessed instead: a missing fill is a layer drawn in outline, a
+ * wrong one is a map with a red wedge over it.
  *
  * @param layer - The layer to portray.
+ * @param dropped - The notes to confess an unwritable fill into.
  * @returns The style layers, or null when the symbology is past the subset.
  */
-function flatStyleLayers(layer: GeoLibreLayer): Record<string, unknown>[] | null {
+/**
+ * The geometry family a layer draws, as far as the project record establishes
+ * it: `"unknown"` when nothing here does.
+ *
+ * Features held in the project settle it outright. A tiled delivery holds none,
+ * so the answer is whatever the app already sampled from the tiles it had
+ * loaded and wrote back to the record — `metadata.geometryType`, which the
+ * vector-tile backfill fills in once a layer's tiles settle (it is also what
+ * the Layers panel draws its swatch from). A layer whose tiles never loaded in
+ * this session has none, and that is the honest `"unknown"`.
+ *
+ * `"mixed"` counts as unknown for a fill: a delivery that holds lines as well
+ * as polygons is exactly the case a plain fill layer misdraws.
+ *
+ * @param layer - The layer to classify.
+ * @returns The geometry family, or `"unknown"`.
+ */
+function layerGeometry(layer: GeoLibreLayer): DominantGeometry | "unknown" {
+  if (layer.geojson) {
+    const sampled = dominantGeometry(layer.geojson);
+    return sampled === "mixed" ? "unknown" : sampled;
+  }
+  const hinted = layer.metadata.geometryType;
+  return hinted === "point" || hinted === "line" || hinted === "polygon" ? hinted : "unknown";
+}
+
+function flatStyleLayers(
+  layer: GeoLibreLayer,
+  dropped: Map<string, CngExportNote>,
+): Record<string, unknown>[] | null {
   const style = layer.style;
   if (
     style.vectorStyleMode !== "single" ||
@@ -352,7 +387,7 @@ function flatStyleLayers(layer: GeoLibreLayer): Record<string, unknown>[] | null
     return null;
   }
 
-  const geometry = layer.geojson ? dominantGeometry(layer.geojson) : "unknown";
+  const geometry = layerGeometry(layer);
   const sourceLayers = Array.isArray(layer.source.sourceLayers)
     ? layer.source.sourceLayers.filter(nonEmptyString)
     : nonEmptyString(layer.source.sourceLayer)
@@ -406,7 +441,7 @@ function flatStyleLayers(layer: GeoLibreLayer): Record<string, unknown>[] | null
     return [
       // Fill first: MapLibre draws in document order, so the outline sits over
       // the fill rather than under half of it.
-      ...(fillDrawn && geometry !== "line"
+      ...(fillDrawn && geometry === "polygon"
         ? [
             {
               ...common("fill", "fill", scope),
@@ -417,6 +452,16 @@ function flatStyleLayers(layer: GeoLibreLayer): Record<string, unknown>[] | null
       ...(strokeDrawn ? [{ ...common("line", "line", scope), paint: linePaint }] : []),
     ];
   });
+
+  // Only the unknown case is a loss. A line layer's `fillOpacity` is a default
+  // GeoLibre does not draw either, so leaving it out drops nothing.
+  if (fillDrawn && geometry === "unknown") {
+    note(
+      dropped,
+      "style.fill",
+      "the layer's fill was not written as a spec style layer: nothing in the project establishes that its features are polygons, and a fill over lines would close them into rings. Open the layer so its tiles load, then export again",
+    );
+  }
 
   return layers.length > 0 ? layers : null;
 }
