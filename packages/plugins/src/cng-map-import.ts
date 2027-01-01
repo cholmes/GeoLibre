@@ -37,6 +37,7 @@ import {
 import { importStyleText } from "@geolibre/map/style-import";
 import {
   CNG_MAP_VERSION,
+  cngOfficialExtensionName,
   isCngMapDocument,
   type CngGroup,
   type CngLayer,
@@ -47,6 +48,25 @@ import {
 
 /** The `sourceKind` the raster control restores URL-backed COGs from. Mirrors `RASTER_SOURCE_KIND`. */
 const RASTER_SOURCE_KIND = "maplibre-gl-raster";
+
+/**
+ * Official extensions this importer reads: `style` objects (styles), authored
+ * legends, `popup`/`tooltip` (popups; `highlight` itself is dropped with a
+ * note), `groups`/`group`, layer `provenance` and lineage links, source
+ * `alternates`/`purpose`, and the `wms`/`wmts` source types (ogc-services).
+ * Not here: `projections` (this client renders Web Mercator only) and
+ * `controls` (`interaction` is dropped) — both reported per field when
+ * present, and as a declaration note below.
+ */
+const HANDLED_OFFICIAL_EXTENSIONS = new Set([
+  "styles",
+  "legends",
+  "popups",
+  "groups",
+  "provenance",
+  "alternates",
+  "ogc-services",
+]);
 
 /**
  * One layer's (or the map's) outcome, in the spec's closed
@@ -736,6 +756,23 @@ export function importCngMap(
       null,
       "approximated",
       `the document declares map_version ${document.map_version}; this client reads ${CNG_MAP_VERSION} and ignored anything it did not recognise`,
+    );
+  }
+  const unhandledExtensions = [
+    ...new Set(
+      (document.extensions ?? [])
+        .filter(nonEmptyString)
+        .map(cngOfficialExtensionName)
+        .filter(
+          (name): name is string => name !== null && !HANDLED_OFFICIAL_EXTENSIONS.has(name),
+        ),
+    ),
+  ];
+  if (unhandledExtensions.length > 0) {
+    report(
+      null,
+      "approximated",
+      `the document declares official extensions this importer does not handle: ${unhandledExtensions.join(", ")}; their fields were ignored, except where a note below says otherwise`,
     );
   }
   if (document.style_spec && document.style_spec.dialect !== "maplibre") {

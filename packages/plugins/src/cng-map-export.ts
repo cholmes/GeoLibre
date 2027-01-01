@@ -24,6 +24,7 @@ import {
 } from "@geolibre/core";
 import {
   CNG_MAP_VERSION,
+  cngOfficialExtensionUri,
   GEOLIBRE_EXTENSION_URI,
   type CngGroup,
   type CngLayer,
@@ -566,6 +567,12 @@ export function exportCngMap(
     "geolibre:version": project.version,
   };
 
+  // Exporter conformance: declare every extension the document uses. The
+  // official ones are detected from the finished document's own fields; the
+  // declarations the document arrived with are kept.
+  for (const uri of detectOfficialExtensions(document)) extensions.add(uri);
+  document.extensions = [...extensions];
+
   for (const [section, key] of CARRIED_SECTIONS) {
     const value = project[section];
     if (value === undefined || value === null) continue;
@@ -682,6 +689,48 @@ function buildLinks(
     links.push({ href, rel: "uses", type: "application/json" });
   }
   return links;
+}
+
+/**
+ * The identifiers of the official extensions a finished document uses, by the
+ * fields each one owns. Pure: reads the document, changes nothing. The spec's
+ * exporter conformance asks that every extension used be declared in
+ * `extensions`, and the official ones own unprefixed reserved names, so their
+ * use is detectable from the document alone.
+ *
+ * @param document - The document about to be written.
+ * @returns Official extension identifiers, sorted by extension name.
+ */
+export function detectOfficialExtensions(document: CngMapDocument): string[] {
+  const used = new Set<string>();
+  if (document.style_spec) used.add("styles");
+  if (document.legend) used.add("legends");
+  if (Array.isArray(document.groups) && document.groups.length > 0) used.add("groups");
+  if (document.projection !== undefined) used.add("projections");
+  if (document.interaction) used.add("controls");
+  if (document.links?.some((link) => link.rel === "derived_from" || link.rel === "uses")) {
+    used.add("provenance");
+  }
+  const layers: CngLayer[] = [
+    ...(document.basemap ? [document.basemap] : []),
+    ...(document.layers ?? []),
+  ];
+  for (const layer of layers) {
+    if (layer.style) used.add("styles");
+    if (layer.legend) used.add("legends");
+    if (layer.popup || layer.tooltip || layer.highlight !== undefined) used.add("popups");
+    if (layer.group) used.add("groups");
+    if (layer.provenance) used.add("provenance");
+    const sources = layer.source ? [layer.source, ...(layer.source.alternates ?? [])] : [];
+    for (const source of sources) {
+      if (source.crs) used.add("projections");
+      if (source.purpose || (source.alternates && source.alternates.length > 0)) {
+        used.add("alternates");
+      }
+      if (source.type === "wms" || source.type === "wmts") used.add("ogc-services");
+    }
+  }
+  return [...used].sort().map(cngOfficialExtensionUri);
 }
 
 /**

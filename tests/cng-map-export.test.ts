@@ -9,10 +9,12 @@ import {
   type GeoLibreProject,
 } from "../packages/core/src";
 import {
+  detectOfficialExtensions,
   exportCngMap,
   unpublishableLayers,
   type CngExportNote,
 } from "../packages/plugins/src/cng-map-export";
+import type { CngMapDocument } from "../packages/plugins/src/cng-map-document";
 import { importCngMap } from "../packages/plugins/src/cng-map-import";
 
 function sample(name: string): string {
@@ -72,6 +74,80 @@ describe("Cloud-Native Map export", () => {
     assert.equal(document["geolibre:version"], createEmptyProject("x").version);
     // A fork must never carry its parent's picture as its own.
     assert.equal(document.thumbnail, undefined);
+  });
+
+  it("detects the official extensions a document uses, by the fields each owns", () => {
+    const document: CngMapDocument = {
+      map_version: "0.1.0",
+      type: "Map",
+      title: "t",
+      interaction: { scroll_zoom: false },
+      links: [{ href: "https://e.com/parent.map.json", rel: "derived_from" }],
+      layers: [
+        {
+          id: "a",
+          source: {
+            type: "wms",
+            href: "https://e.com/wms",
+            layers: ["x"],
+            crs: "EPSG:27700",
+            alternates: [{ type: "xyz", href: "https://e.com/{z}/{x}/{y}.png", purpose: "faster" }],
+          },
+          style: { layers: [{ id: "a", type: "fill" }] },
+          legend: { entries: [{ label: "x", symbol: { type: "fill", color: "#000" } }] },
+          popup: { attributes: ["name"] },
+          group: "g",
+        },
+      ],
+      groups: [{ id: "g" }],
+    };
+    assert.deepEqual(
+      detectOfficialExtensions(document),
+      [
+        "alternates",
+        "controls",
+        "groups",
+        "legends",
+        "ogc-services",
+        "popups",
+        "projections",
+        "provenance",
+        "styles",
+      ].map((name) => `https://cholmes.github.io/cng-map-spec/extensions/${name}/schema.json`),
+    );
+    // A core-only document declares nothing.
+    assert.deepEqual(
+      detectOfficialExtensions({
+        map_version: "0.1.0",
+        type: "Map",
+        title: "t",
+        layers: [{ id: "a", source: { type: "geojson", href: "https://e.com/a.geojson" } }],
+      }),
+      [],
+    );
+  });
+
+  it("declares detected official extensions alongside the geolibre one", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "roads",
+            type: "wms",
+            source: { type: "wms", url: "https://e.com/wms", layers: "roads" },
+            popup: { click: true, fields: [{ field: "name" }] },
+          } as Partial<GeoLibreLayer> & Pick<GeoLibreLayer, "id" | "type">),
+        ],
+        layerGroups: [{ id: "g", name: "Group", collapsed: false, visible: true, opacity: 1 }],
+      }),
+    );
+    const names = (document.extensions ?? []).sort();
+    assert.deepEqual(names, [
+      "https://cholmes.github.io/cng-map-spec/extensions/geolibre/v0.1.0/schema.json",
+      "https://cholmes.github.io/cng-map-spec/extensions/groups/schema.json",
+      "https://cholmes.github.io/cng-map-spec/extensions/ogc-services/schema.json",
+      "https://cholmes.github.io/cng-map-spec/extensions/popups/schema.json",
+    ]);
   });
 
   it("writes the basemap as a maplibre-style layer and omits an offline sentinel", () => {

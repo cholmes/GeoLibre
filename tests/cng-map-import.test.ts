@@ -455,6 +455,45 @@ describe("Cloud-Native Map import: behaviours no schema can check", () => {
     assert.equal(hasStatus(dutch, null, "approximated", "28992"), true);
   });
 
+  it("notes declared official extensions it does not handle, and only those", () => {
+    const result = importCngMap(
+      document({
+        extensions: [
+          // Handled, so not named in the note.
+          "https://cholmes.github.io/cng-map-spec/extensions/styles/schema.json",
+          "https://cholmes.github.io/cng-map-spec/extensions/ogc-services/schema.json",
+          // Not handled here.
+          "https://cholmes.github.io/cng-map-spec/extensions/filters/schema.json",
+          "https://cholmes.github.io/cng-map-spec/extensions/controls/schema.json",
+          // A vendor extension is not an official one and is not this note's business.
+          "https://cholmes.github.io/cng-map-spec/extensions/geolibre/v0.1.0/schema.json",
+        ],
+        layers: [],
+      }),
+    );
+    const note = result.statuses.find(
+      (entry) => entry.layerId === null && (entry.reason ?? "").includes("does not handle"),
+    );
+    assert.ok(note);
+    assert.equal(note.status, "approximated");
+    assert.ok(note.reason?.includes("filters"));
+    assert.ok(note.reason?.includes("controls"));
+    assert.equal(note.reason?.includes("styles"), false);
+    assert.equal(note.reason?.includes("ogc-services"), false);
+    assert.equal(note.reason?.includes("geolibre"), false);
+
+    const clean = importCngMap(
+      document({
+        extensions: ["https://cholmes.github.io/cng-map-spec/extensions/legends/schema.json"],
+        layers: [],
+      }),
+    );
+    assert.equal(
+      clean.statuses.some((entry) => (entry.reason ?? "").includes("does not handle")),
+      false,
+    );
+  });
+
   it("reports a credential-shaped parameter in a source URL without losing the layer", () => {
     const result = importCngMap(
       document({

@@ -293,6 +293,26 @@ export interface CngMapDocument {
 export const GEOLIBRE_EXTENSION_URI =
   "https://cholmes.github.io/cng-map-spec/extensions/geolibre/v0.1.0/schema.json";
 
+/**
+ * The identifier of an official extension (one defined in the spec repository),
+ * from its short name: `styles`, `legends`, `popups`, `groups`, `projections`,
+ * `provenance`, `alternates`, `ogc-services`, `controls`, …
+ */
+export function cngOfficialExtensionUri(name: string): string {
+  return `https://cholmes.github.io/cng-map-spec/extensions/${name}/schema.json`;
+}
+
+/**
+ * The short name of an official extension identifier, or `null` when the URI is
+ * not one (a vendor extension such as `geolibre`'s versioned URI, say).
+ */
+export function cngOfficialExtensionName(uri: string): string | null {
+  const match = /^https:\/\/cholmes\.github\.io\/cng-map-spec\/extensions\/([a-z0-9-]+)\/schema\.json$/.exec(
+    uri,
+  );
+  return match ? match[1] : null;
+}
+
 /** The spec version this converter reads and writes. */
 export const CNG_MAP_VERSION = "0.1.0";
 
