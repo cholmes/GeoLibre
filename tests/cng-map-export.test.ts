@@ -66,8 +66,11 @@ describe("Cloud-Native Map export", () => {
     assert.equal(document.title, "Test map");
     assert.equal(document.id, "test-map");
     assert.equal(document.updated, "2026-12-31T00:00:00Z");
+    // Every layer whose symbology the MapLibre subset covers is written as a
+    // spec `style` too, so the document declares the styles extension with it.
     assert.deepEqual(document.extensions, [
       "https://cholmes.github.io/cng-map-spec/extensions/geolibre/v0.1.0/schema.json",
+      "https://cholmes.github.io/cng-map-spec/extensions/styles/schema.json",
     ]);
     // Required whenever any other `geolibre:` key is present, so GeoLibre can
     // run its own migrations on the verbatim payloads.
@@ -586,5 +589,153 @@ describe("Cloud-Native Map round trip", () => {
       updated: "2026-12-31T00:00:00Z",
     }).document;
     assert.deepEqual(twice, once);
+  });
+});
+
+describe("Cloud-Native Map export: the spec style beside the vendor payload", () => {
+  /** A tiled polygon layer with one flat fill and one flat outline. */
+  const parcels = (style: Partial<GeoLibreLayer["style"]> = {}) =>
+    layer({
+      id: "parcels",
+      type: "pmtiles",
+      name: "Parcels",
+      source: {
+        type: "pmtiles",
+        url: "pmtiles://https://e.com/parcels.pmtiles",
+        sourceLayers: ["parcels"],
+      },
+      style: { ...DEFAULT_LAYER_STYLE, fillColor: "#e8c88f", strokeColor: "#9a6b3f", ...style },
+    });
+
+  /** The document with its vendor payloads stripped, as another client sees it. */
+  const withoutVendorKeys = (document: CngMapDocument) =>
+    JSON.stringify({
+      ...document,
+      layers: document.layers?.map((entry) => {
+        const stripped: Record<string, unknown> = { ...entry };
+        for (const key of Object.keys(stripped)) {
+          if (key.startsWith("geolibre:")) delete stripped[key];
+        }
+        return stripped;
+      }),
+    });
+
+  it("writes a flat fill and outline as spec style layers, on the right source layer", () => {
+    const { document, dropped } = exportCngMap(project({ layers: [parcels()] }));
+    const written = document.layers?.[0];
+
+    assert.deepEqual(written?.style?.layers, [
+      {
+        id: "parcels-fill",
+        type: "fill",
+        "source-layer": "parcels",
+        paint: { "fill-color": "#e8c88f", "fill-opacity": DEFAULT_LAYER_STYLE.fillOpacity },
+      },
+      {
+        id: "parcels-line",
+        type: "line",
+        "source-layer": "parcels",
+        paint: { "line-color": "#9a6b3f", "line-width": DEFAULT_LAYER_STYLE.strokeWidth },
+      },
+    ]);
+    // The vendor payload still carries what GeoLibre itself reopens.
+    assert.equal(written?.["geolibre:style"]?.fillColor, "#e8c88f");
+    // And the confession about symbology living only there no longer fires.
+    assert.equal(noteFor(dropped, "style"), undefined);
+  });
+
+  it("lets a client that reads only the spec style draw the same colours", () => {
+    const { document } = exportCngMap(project({ layers: [parcels()] }));
+    const back = importCngMap(withoutVendorKeys(document)).project.layers[0];
+
+    assert.equal(back.style.fillColor, "#e8c88f");
+    assert.equal(back.style.fillOpacity, DEFAULT_LAYER_STYLE.fillOpacity);
+    assert.equal(back.style.strokeColor, "#9a6b3f");
+    assert.equal(back.style.strokeWidth, DEFAULT_LAYER_STYLE.strokeWidth);
+  });
+
+  it("writes a line layer alone for line features", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [
+          layer({
+            id: "roads",
+            type: "geojson",
+            source: { type: "geojson", url: "https://e.com/roads.geojson" },
+            style: { ...DEFAULT_LAYER_STYLE, strokeColor: "#c0392b", fillOpacity: 1 },
+            geojson: {
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  properties: {},
+                  geometry: {
+                    type: "LineString",
+                    coordinates: [
+                      [0, 0],
+                      [1, 1],
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+        ],
+      }),
+    );
+
+    assert.deepEqual(document.layers?.[0].style?.layers, [
+      {
+        id: "roads-line",
+        type: "line",
+        paint: { "line-color": "#c0392b", "line-width": DEFAULT_LAYER_STYLE.strokeWidth },
+      },
+    ]);
+  });
+
+  it("leaves the fill out when it is invisible, and the outline when it is", () => {
+    const hollow = exportCngMap(project({ layers: [parcels({ fillOpacity: 0 })] }));
+    assert.deepEqual(
+      hollow.document.layers?.[0].style?.layers?.map((entry) => entry.type),
+      ["line"],
+    );
+
+    const unoutlined = exportCngMap(project({ layers: [parcels({ strokeWidth: 0 })] }));
+    assert.deepEqual(
+      unoutlined.document.layers?.[0].style?.layers?.map((entry) => entry.type),
+      ["fill"],
+    );
+  });
+
+  it("carries the layer's filter into the style layers it writes", () => {
+    const { document } = exportCngMap(
+      project({
+        layers: [{ ...parcels(), filterExpression: ["==", ["get", "zone"], "R1"] }],
+      }),
+    );
+
+    for (const entry of document.layers?.[0].style?.layers ?? []) {
+      assert.deepEqual(entry.filter, ["==", ["get", "zone"], "R1"]);
+    }
+  });
+
+  it("still confesses a symbology the spec style cannot hold", () => {
+    const { document, dropped } = exportCngMap(
+      project({
+        layers: [
+          parcels({
+            vectorStyleMode: "graduated",
+            vectorStyleProperty: "value",
+            vectorStyleStops: [
+              { value: 0, color: "#ffffff" },
+              { value: 1, color: "#000000" },
+            ],
+          }),
+        ],
+      }),
+    );
+
+    assert.equal(document.layers?.[0].style, undefined);
+    assert.match(noteFor(dropped, "style")?.message ?? "", /only as `geolibre:style`/);
   });
 });

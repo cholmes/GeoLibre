@@ -16,6 +16,7 @@
 
 import {
   DEFAULT_LAYER_STYLE,
+  dominantGeometry,
   redactCredentials,
   type GeoLibreLayer,
   type GeoLibreProject,
@@ -284,6 +285,11 @@ function note(into: Map<string, CngExportNote>, field: string, message: string):
  * that knows nothing about GeoLibre draws the same thing. A layer imported from
  * a map document keeps the stylesheet it arrived with, which is exact where the
  * compiler would be approximate.
+ *
+ * Three sources, in order: the document's own stylesheet, the compiler the
+ * caller supplied, and {@link flatStyleLayers} for the subset this module can
+ * write on its own. Only a symbology none of them covers falls through to the
+ * confession.
  */
 function buildStyle(
   layer: GeoLibreLayer,
@@ -295,7 +301,7 @@ function buildStyle(
     return carried as CngStyle;
   }
   if (!DATA_SOURCE_TYPES.has(layer.type)) return undefined;
-  const compiled = compile?.(layer);
+  const compiled = compile?.(layer) ?? flatStyleLayers(layer);
   if (compiled && compiled.length > 0) return { layers: compiled };
   note(
     dropped,
@@ -303,6 +309,116 @@ function buildStyle(
     "GeoLibre's symbology was written only as `geolibre:style`; a client that does not read that extension falls back to the default portrayal",
   );
   return undefined;
+}
+
+/**
+ * A layer's single symbology as spec style layers, for the subset MapLibre
+ * paint expresses directly: one flat colour per channel, plus width, opacity
+ * and dash.
+ *
+ * Without this a caller that supplies no compiler wrote symbology only under
+ * `geolibre:style`, so every other client drew the default portrayal — a
+ * document that looks right in GeoLibre and wrong everywhere else, which is
+ * exactly what the spec's dual-representation rule exists to prevent. The full
+ * compiler (`buildMapboxStyle`, which the app can pass as `compile`) still wins
+ * where it is available: it covers the renderers this cannot.
+ *
+ * Anything past the subset — a data-driven renderer, extrusion, patterns,
+ * decorations, generated geometry, a stroke measured in metres — returns null
+ * and keeps the confession, rather than writing a flat colour that silently
+ * misrepresents it.
+ *
+ * Which layers are written follows the geometry when the features are at hand,
+ * and otherwise what the style draws: a tiled source's geometry is not known
+ * here, so a visible fill and a visible stroke are both written and the reader
+ * applies whichever its data has.
+ *
+ * @param layer - The layer to portray.
+ * @returns The style layers, or null when the symbology is past the subset.
+ */
+function flatStyleLayers(layer: GeoLibreLayer): Record<string, unknown>[] | null {
+  const style = layer.style;
+  if (
+    style.vectorStyleMode !== "single" ||
+    style.extrusionEnabled ||
+    style.pointRenderer !== "single" ||
+    style.markerEnabled ||
+    style.fillPattern !== "none" ||
+    style.lineDecoration !== "none" ||
+    style.geometryGenerator !== "none" ||
+    style.invertedFillEnabled ||
+    style.strokeWidthUnit !== "pixels"
+  ) {
+    return null;
+  }
+
+  const geometry = layer.geojson ? dominantGeometry(layer.geojson) : "unknown";
+  const sourceLayers = Array.isArray(layer.source.sourceLayers)
+    ? layer.source.sourceLayers.filter(nonEmptyString)
+    : nonEmptyString(layer.source.sourceLayer)
+      ? [layer.source.sourceLayer]
+      : [];
+  // One style layer per source layer of a tiled delivery, as the document's own
+  // `source_layers` lists them; a layer with its own features names none.
+  const scopes: (string | undefined)[] = sourceLayers.length > 0 ? sourceLayers : [undefined];
+  const common = (suffix: string, type: string, scope: string | undefined) => ({
+    id: `${layer.id}-${suffix}`,
+    type,
+    ...(scope ? { "source-layer": scope } : {}),
+    // The filter belongs to the portrayal as much as the paint: without it a
+    // reader of the style alone draws every feature the delivery holds.
+    ...(Array.isArray(layer.filterExpression) && layer.filterExpression.length > 0
+      ? { filter: layer.filterExpression }
+      : {}),
+  });
+
+  const fillDrawn = style.fillOpacity > 0;
+  const strokeDrawn = style.strokeWidth > 0 && style.strokeOpacity > 0;
+  const linePaint = {
+    "line-color": style.strokeColor,
+    "line-width": style.strokeWidth,
+    ...(style.strokeOpacity !== 1 ? { "line-opacity": style.strokeOpacity } : {}),
+    ...(style.strokeDash.length > 0 ? { "line-dasharray": [...style.strokeDash] } : {}),
+    ...(style.strokeBlur > 0 ? { "line-blur": style.strokeBlur } : {}),
+  };
+
+  const layers = scopes.flatMap((scope): Record<string, unknown>[] => {
+    if (geometry === "point") {
+      return fillDrawn || strokeDrawn
+        ? [
+            {
+              ...common("circle", "circle", scope),
+              paint: {
+                "circle-color": style.fillColor,
+                "circle-radius": style.circleRadius,
+                "circle-opacity": style.fillOpacity,
+                ...(strokeDrawn
+                  ? {
+                      "circle-stroke-color": style.strokeColor,
+                      "circle-stroke-width": style.strokeWidth,
+                    }
+                  : {}),
+              },
+            },
+          ]
+        : [];
+    }
+    return [
+      // Fill first: MapLibre draws in document order, so the outline sits over
+      // the fill rather than under half of it.
+      ...(fillDrawn && geometry !== "line"
+        ? [
+            {
+              ...common("fill", "fill", scope),
+              paint: { "fill-color": style.fillColor, "fill-opacity": style.fillOpacity },
+            },
+          ]
+        : []),
+      ...(strokeDrawn ? [{ ...common("line", "line", scope), paint: linePaint }] : []),
+    ];
+  });
+
+  return layers.length > 0 ? layers : null;
 }
 
 /** Layer types whose source delivers data, and so may carry a `style`. */
