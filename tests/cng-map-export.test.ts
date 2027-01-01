@@ -539,6 +539,45 @@ describe("Cloud-Native Map round trip", () => {
     assert.equal(document.license, "CC-BY-4.0");
   });
 
+  it("writes back the canonical source when a fast-tile alternate was rendered", () => {
+    // The fast-tiles preference is a rendering choice only: the document's
+    // `source` and its `alternates` come back exactly as authored.
+    const authored: CngMapDocument = {
+      map_version: "0.1.0",
+      type: "Map",
+      title: "t",
+      layers: [
+        {
+          id: "roads",
+          source: {
+            type: "pmtiles",
+            href: "https://example.com/roads.pmtiles",
+            data_type: "vector",
+            source_layers: ["roads"],
+            size: 123,
+            alternates: [
+              {
+                type: "tilejson",
+                href: "https://tiles.portolan-sdi.org/vector/roads/tilejson.json",
+                data_type: "vector",
+                purpose: "faster",
+              },
+            ],
+          },
+          style: { layers: [{ id: "roads-line", type: "line", "source-layer": "roads" }] },
+        },
+      ],
+    };
+    const imported = importCngMap(JSON.stringify(authored));
+    // The alternate is what renders...
+    assert.equal(imported.project.layers[0].type, "vector-tiles");
+
+    // ...and the canonical pmtiles source is what exports, alternates intact.
+    const { document } = exportCngMap(imported.project);
+    const roads = document.layers?.find((entry) => entry.id === "roads")!;
+    assert.deepEqual(roads.source, authored.layers![0].source);
+  });
+
   it("survives a second round trip without drift", () => {
     const once = exportCngMap(importCngMap(sample("world-land-cover")).project, {
       updated: "2026-12-31T00:00:00Z",

@@ -295,12 +295,35 @@ function readDelivery(source: CngSource, layer: CngLayer): DeliveryReadability {
   }
 }
 
+/**
+ * Hosts whose tile services this client prefers over every other delivery,
+ * including a readable canonical source. A client preference, not the spec's:
+ * the Portolan registry serves fast tiles from these hosts. A host matches
+ * exactly or as a subdomain (tiles.portolan-sdi.org matches portolan-sdi.org).
+ */
+const FAST_TILE_HOSTS = ["portolan-sdi.org"];
+
+/** Whether a delivery is a tile service on a preferred fast-tile host. */
+function isFastTileDelivery(source: CngSource): boolean {
+  if (source.type !== "tilejson" && source.type !== "xyz") return false;
+  if (!nonEmptyString(source.href)) return false;
+  let host: string;
+  try {
+    host = new URL(source.href).hostname;
+  } catch {
+    return false;
+  }
+  return FAST_TILE_HOSTS.some((fast) => host === fast || host.endsWith(`.${fast}`));
+}
+
 interface ChosenDelivery {
   source: CngSource | null;
   /** Index into `[source, ...alternates]`; 0 is the canonical source. */
   index: number;
   /** What to report, when the choice itself is a loss. */
   note?: string;
+  /** What to report as `loaded` when a fast-tile alternate was taken. */
+  fastNote?: string;
   /** Why nothing was readable, when `source` is null. */
   reason?: string;
 }
@@ -311,6 +334,13 @@ interface ChosenDelivery {
  */
 function chooseDelivery(layer: CngLayer): ChosenDelivery {
   const deliveries = [layer.source, ...(layer.source.alternates ?? [])];
+  // Fast-tiles pass: a natively readable tile service on a preferred host wins
+  // over every other delivery, canonical included. First match keeps walk order.
+  for (const [index, delivery] of deliveries.entries()) {
+    if (!isRecord(delivery) || !isFastTileDelivery(delivery)) continue;
+    if (readDelivery(delivery, layer).kind !== "native") continue;
+    return { source: delivery, index, fastNote: fastTileNote(delivery, index) };
+  }
   const reasons: string[] = [];
   let degraded: { source: CngSource; index: number; reason: string } | null = null;
   for (const [index, delivery] of deliveries.entries()) {
@@ -334,6 +364,12 @@ function chooseDelivery(layer: CngLayer): ChosenDelivery {
     };
   }
   return { source: null, index: -1, reason: reasons[0] ?? "no delivery this client can read" };
+}
+
+/** Said as `loaded`, not `approximated`: the layer renders fully, just not from the canonical source. */
+function fastTileNote(delivery: CngSource, index: number): string | undefined {
+  if (index === 0) return undefined;
+  return `rendered from alternate delivery ${index} (type \`${delivery.type}\`): this client prefers tile services on ${FAST_TILE_HOSTS.join(", ")}`;
 }
 
 /** What to say when the rendered delivery is not the canonical `source`. */
@@ -1148,6 +1184,12 @@ function convertLayer(layer: CngLayer, context: LayerContext): GeoLibreLayer | n
     );
   }
   if (chosen.note) report(layer.id, "approximated", chosen.note);
+  if (chosen.fastNote) {
+    // Reported as `loaded`, with the choice as the reason; adding the id to
+    // `reported` keeps the closing pass from saying a second bare `loaded`.
+    report(layer.id, "loaded", chosen.fastNote);
+    context.reported.add(layer.id);
+  }
 
   const attribution = nonEmptyString(layer.attribution) ? layer.attribution : undefined;
   const built = buildSource(absolute, chosen.source, layer.id, attribution);

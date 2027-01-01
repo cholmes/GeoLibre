@@ -109,21 +109,18 @@ describe("Cloud-Native Map import: the spec's samples", () => {
       false,
     );
 
-    // A PMTiles layer only renders with the metadata the external path gates on.
+    // The `faster` tilejson alternate on tiles.portolan-sdi.org wins over the
+    // readable canonical pmtiles: this client prefers the registry's tile
+    // services. The choice is reported as `loaded`, never `approximated`.
     const cone = result.project.layers.find((layer) => layer.id === "forecast-cone")!;
-    assert.equal(cone.type, "pmtiles");
-    assert.equal(cone.metadata.sourceKind, "pmtiles-url");
-    assert.equal(cone.metadata.externalNativeLayer, true);
+    assert.equal(cone.type, "vector-tiles");
     assert.deepEqual(cone.metadata.sourceLayers, ["forecast-cone"]);
-    assert.deepEqual(cone.metadata.nativeLayerIds, [
-      "forecast-cone-forecast-cone-fill",
-      "forecast-cone-forecast-cone-line",
-      "forecast-cone-forecast-cone-circle",
-    ]);
     assert.equal(
       cone.source.url,
-      "pmtiles://https://storage.googleapis.com/carto-open-catalogs/nhc-hurricane-melissa-2025/main/forecast/cone/forecast-cone.pmtiles",
+      "https://tiles.portolan-sdi.org/vector/nhc-hurricane-melissa-2025/forecast/cone/tilejson.json",
     );
+    assert.equal(hasStatus(result, "forecast-cone", "loaded", "alternate delivery 1"), true);
+    assert.equal(hasStatus(result, "forecast-cone", "approximated", "alternate delivery"), false);
 
     // The COG's render parameters land on the raster control's restore record.
     const children = result.project.layers.find((layer) => layer.id === "children-density")!;
@@ -166,21 +163,22 @@ describe("Cloud-Native Map import: the spec's samples", () => {
     assert.equal(carried.license, "CC-BY-4.0");
   });
 
-  it("renders us-county-income through its pmtiles alternate and says so", () => {
+  it("renders us-county-income through its portolan tilejson alternate and says so", () => {
     const result = importCngMap(sample("us-county-income"));
 
     assert.equal(result.project.layers.length, 1);
     const layer = result.project.layers[0];
-    // The canonical `geoparquet` source has no project-import path, so the walk
-    // takes the first delivery this client reads natively — the `faster` one.
-    assert.equal(layer.type, "pmtiles");
+    // The canonical `geoparquet` source has no project-import path, and the
+    // tilejson alternate sits on tiles.portolan-sdi.org, so the fast-tiles
+    // preference takes it over the `faster` pmtiles alternate before it.
+    assert.equal(layer.type, "vector-tiles");
     assert.equal(
       layer.source.url,
-      "pmtiles://https://data.source.coop/portolan-mirrors/us-census-catalog/counties/counties.pmtiles",
+      "https://tiles.portolan-sdi.org/vector/us-census-catalog/counties/counties/tilejson.json",
     );
     assert.deepEqual(layer.metadata.sourceLayers, ["counties"]);
-    assert.equal(hasStatus(result, "county-income", "approximated", "alternate delivery 1"), true);
-    assert.equal(hasStatus(result, "county-income", "approximated", "purpose `faster`"), true);
+    assert.equal(hasStatus(result, "county-income", "loaded", "alternate delivery 2"), true);
+    assert.equal(hasStatus(result, "county-income", "approximated", "alternate delivery"), false);
 
     // The `step` choropleth's input is `["coalesce", ["to-number", ["get", …]], 0]`
     // rather than a bare `get`, so it comes through as an expression renderer —
@@ -426,6 +424,91 @@ describe("Cloud-Native Map import: behaviours no schema can check", () => {
     );
     assert.equal(result.project.layers.length, 0);
     assert.equal(hasStatus(result, "tiles", "skipped", "source_layers"), true);
+  });
+
+  it("prefers a portolan-sdi.org tilejson alternate over a readable canonical pmtiles", () => {
+    const result = importCngMap(
+      document({
+        layers: [
+          {
+            id: "roads",
+            source: {
+              type: "pmtiles",
+              href: "https://example.com/roads.pmtiles",
+              data_type: "vector",
+              source_layers: ["roads"],
+              alternates: [
+                {
+                  type: "tilejson",
+                  href: "https://tiles.portolan-sdi.org/vector/roads/tilejson.json",
+                  data_type: "vector",
+                  purpose: "faster",
+                },
+              ],
+            },
+            style: { layers: [{ id: "roads-line", type: "line", "source-layer": "roads" }] },
+          },
+        ],
+      }),
+    );
+    const layer = result.project.layers[0];
+    assert.equal(layer.type, "vector-tiles");
+    assert.equal(layer.source.url, "https://tiles.portolan-sdi.org/vector/roads/tilejson.json");
+    assert.deepEqual(layer.metadata.sourceLayers, ["roads"]);
+    // The choice is a gain, not a loss: `loaded` with a reason, nothing approximated.
+    assert.equal(hasStatus(result, "roads", "loaded", "alternate delivery 1"), true);
+    assert.equal(hasStatus(result, "roads", "approximated"), false);
+    assert.equal(result.warnings.length, 0);
+    // The canonical source survives on the record for a later re-export.
+    assert.equal((layer.metadata.cngSource as Record<string, unknown>).type, "pmtiles");
+  });
+
+  it("does not prefer a tile alternate on any other host", () => {
+    const result = importCngMap(
+      document({
+        layers: [
+          {
+            id: "roads",
+            source: {
+              type: "pmtiles",
+              href: "https://example.com/roads.pmtiles",
+              data_type: "vector",
+              source_layers: ["roads"],
+              alternates: [
+                {
+                  type: "tilejson",
+                  href: "https://tiles.example.com/vector/roads/tilejson.json",
+                  data_type: "vector",
+                  purpose: "faster",
+                },
+                {
+                  // A lookalike host must not match the suffix rule.
+                  type: "xyz",
+                  href: "https://evil-portolan-sdi.org/{z}/{x}/{y}.png",
+                  purpose: "fallback",
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    // The canonical pmtiles reads natively, so the walk keeps it.
+    const layer = result.project.layers[0];
+    assert.equal(layer.type, "pmtiles");
+    assert.equal(layer.source.url, "pmtiles://https://example.com/roads.pmtiles");
+    assert.equal(layer.metadata.sourceKind, "pmtiles-url");
+    assert.equal(layer.metadata.externalNativeLayer, true);
+    assert.deepEqual(layer.metadata.nativeLayerIds, [
+      "roads-roads-fill",
+      "roads-roads-line",
+      "roads-roads-circle",
+    ]);
+    assert.equal(hasStatus(result, "roads", "loaded"), true);
+    assert.equal(
+      result.statuses.some((note) => (note.reason ?? "").includes("alternate delivery")),
+      false,
+    );
   });
 
   it("prefers zoom_range over the 0.1.0 alias and reports the alias when alone", () => {
