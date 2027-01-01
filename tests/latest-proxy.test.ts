@@ -5,6 +5,8 @@ import {
   buildToolbarCommands,
   type ToolbarCommandContext,
 } from "../apps/geolibre-desktop/src/components/layout/toolbar/toolbar-commands";
+import { PluginManager } from "../packages/plugins/src/plugin-manager";
+import type { GeoLibreAppAPI } from "../packages/plugins/src/types";
 
 interface Shape {
   label: string;
@@ -99,5 +101,51 @@ describe("createLatestProxy", () => {
     commands.find((command) => command.id === "project.new")?.run();
     commands.find((command) => command.id === "add.vector")?.run();
     assert.deepEqual(calls, ["newProject:second", "addVector:second"]);
+  });
+});
+
+describe("spreading a latest view", () => {
+  it("copies the object it views, not an empty one", () => {
+    let latest = version("a", null);
+    const view = createLatestProxy(() => latest);
+    const copy = { ...view };
+    assert.deepEqual(Object.keys(copy).sort(), ["ids", "label", "list", "nested", "ref", "run"]);
+    assert.equal("label" in view, true);
+    assert.equal("missing" in view, false);
+    // A copied function is still the re-resolving wrapper, so a consumer that
+    // rebuilds an object by spreading the view keeps reaching the newest one.
+    latest = version("b", null);
+    assert.equal(copy.run(), "run:b");
+    assert.equal(copy.label, "a", "a primitive is copied by value, as a spread does");
+  });
+
+  it("keeps a plugin's whole app API when the manager scopes a view of it", () => {
+    // The command palette memoizes its commands against a view of the toolbar
+    // context and hands `context.appApi` to the plugin toggle, so the plugin
+    // manager scopes a view rather than the app API itself. Its scope rebuilds
+    // the object by spreading it, which used to drop every method it does not
+    // wrap by name — leaving the Cloud-Native Map plugin's Export with no
+    // `getProjectSnapshot` and a "this host cannot read the project" failure.
+    const manager = new PluginManager();
+    const appApi = {
+      registerToolbarMenu: () => () => {},
+      exportTextFile: () => {},
+      getProjectSnapshot: () => ({ name: "Project" }) as never,
+    } as unknown as GeoLibreAppAPI;
+    let scoped!: GeoLibreAppAPI;
+    manager.register({
+      id: "view-scoped",
+      name: "View Scoped",
+      version: "0.1.0",
+      activate: (api) => {
+        scoped = api;
+      },
+      deactivate: () => undefined,
+    });
+
+    assert.equal(manager.activate("view-scoped", createLatestProxy(() => appApi)), true);
+    assert.equal(typeof scoped.registerToolbarMenu, "function", "the wrapped registration");
+    assert.equal(typeof scoped.exportTextFile, "function", "a plain pass-through");
+    assert.equal(scoped.getProjectSnapshot?.().name, "Project");
   });
 });
