@@ -3174,6 +3174,85 @@ describe("a style that strokes and never fills", () => {
   });
 });
 
+describe("a style that fills and never strokes", () => {
+  const read = (layers: unknown[]) =>
+    applyMapboxStyleImport(
+      style({ strokeColor: "#1e40af", strokeWidth: 2, strokeOpacity: 1 }),
+      parseMapboxStyle({ layers } as never),
+    );
+
+  /** The Melissa sample's `damage-h3` portrayal: one fill layer, nothing else. */
+  const cells = {
+    id: "damage-fill",
+    type: "fill",
+    "source-layer": "data",
+    paint: {
+      "fill-color": [
+        "interpolate",
+        ["linear"],
+        ["get", "share_damaged"],
+        0,
+        "#fff5eb",
+        1,
+        "#7f2704",
+      ],
+      "fill-opacity": 0.8,
+    },
+  };
+
+  it("imports a fill-only style with no stroke", () => {
+    const result = read([cells]);
+
+    // MapLibre draws no edge around a fill unless `fill-outline-color` asks for one, so the
+    // default 2px stroke would outline every H3 cell and swallow the ramp it frames.
+    assert.equal(
+      result.strokeWidth,
+      0,
+      "nothing in the style strokes, so the polygons draw edgeless",
+    );
+    assert.equal(result.fillOpacity, 0.8);
+    assert.equal(result.vectorStyleMode, "graduated");
+  });
+
+  it("keeps the stroke when the style strokes as well as fills", () => {
+    const result = read([
+      cells,
+      {
+        id: "cell-edge",
+        type: "line",
+        "source-layer": "data",
+        paint: { "line-color": "#ffffff", "line-width": 0.5 },
+      },
+    ]);
+
+    assert.equal(result.strokeColor, "#ffffff");
+    assert.equal(result.strokeWidth, 0.5);
+  });
+
+  it("keeps the stroke when the fill names an outline colour", () => {
+    const result = read([{ ...cells, paint: { ...cells.paint, "fill-outline-color": "#7f2704" } }]);
+
+    // An outline colour is MapLibre's own way of asking for an edge, so the layer's stroke width
+    // is what draws it.
+    assert.equal(result.strokeColor, "#7f2704");
+    assert.equal(result.strokeWidth, 2);
+  });
+
+  it("leaves the stroke to the points when the style draws circles beside the fill", () => {
+    const result = read([
+      cells,
+      {
+        id: "c",
+        type: "circle",
+        "source-layer": "data",
+        paint: { "circle-color": "#ff8800", "circle-stroke-width": 3 },
+      },
+    ]);
+
+    assert.equal(result.strokeWidth, 3, "the circle layer's own outline width");
+  });
+});
+
 describe("classes a style stated rather than a scheme produced", () => {
   it("records the manual scheme with recovered graduated stops", () => {
     const result = parseMapboxStyle({

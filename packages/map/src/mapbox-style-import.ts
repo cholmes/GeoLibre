@@ -1404,6 +1404,11 @@ function parseLabelLayer(layer: RawStyleLayer, warnings: string[]): Partial<Labe
  * (`fillOpacity: 0`), so boundaries published that way draw as outlines rather
  * than taking the layer's standing fill over whatever lies beneath.
  *
+ * The mirror holds too: a style that fills and never strokes — no line layer, no
+ * `fill-outline-color`, no circle layer — imports with `strokeWidth: 0`, so the
+ * default stroke does not outline every polygon of a layer whose author asked
+ * for none.
+ *
  * @param input Parsed style JSON (an object with a `layers` array).
  * @param options Reading context: the zoom a zoom-driven width is read at.
  * @returns The recovered {@link LayerStyle} patch, label patch, and warnings.
@@ -1563,6 +1568,14 @@ export function parseMapboxStyle(
     }
     const outline = parseStrokeColor(paint["fill-outline-color"]);
     if (outline) patch.strokeColor = outline;
+    // The mirror of the hollow rule below: a style that fills and never strokes — no line layer at
+    // all, no `fill-outline-color`, no circle layer whose `circle-stroke-width` would speak for the
+    // stroke — draws no outline in MapLibre, whose fills are edgeless unless an outline colour says
+    // otherwise. Left alone, such a style imports onto the default 2px #1e40af stroke, and on small
+    // dense polygons (H3 cells, parcels) those outlines cover the fill they frame: the layer reads
+    // as solid default blue however the fill itself is painted. `strokeWidth: 0` is how the CIM
+    // reader spells a polygon with no stroke, so it is the representation here too.
+    if (!rawLine && !outline && !rawCircle) patch.strokeWidth = 0;
     if (builtRules(stackedFill)) applyStackedZoomRange(byType("fill"), patch);
     else applyZoomRange(fill, patch);
   }

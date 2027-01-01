@@ -9,6 +9,7 @@ import {
   type CngMapStatusNote,
 } from "../packages/plugins/src/cng-map-import";
 import { vectorFillColorValue } from "../packages/core/src/vector-color";
+import { syncLayer } from "../packages/map/src/layer-sync";
 
 /**
  * The spec's own samples, copied into the repository so the suite is hermetic.
@@ -216,6 +217,10 @@ describe("Cloud-Native Map import: the spec's samples", () => {
       1,
       "#7f2704",
     ]);
+    // The authored style fills the cells and never strokes them. The default 2px #1e40af stroke
+    // would outline every H3 cell, and at the cells' size on screen those outlines cover the ramp
+    // they frame: the layer reads as solid default blue with the fill paint perfectly correct.
+    assert.equal(damage.style.strokeWidth, 0);
   });
 
   it("imports hurricane-melissa's forecast cone behind its advisory filter", () => {
@@ -980,5 +985,58 @@ describe("Cloud-Native Map import: style-layer filters", () => {
         ),
     );
     assert.deepEqual(result.project.layers[0].filterExpression, ["==", ["get", "kind"], "a"]);
+  });
+});
+
+/**
+ * What the live map is actually told to paint.
+ *
+ * The import's own assertions pass on a layer the map still draws solid blue: the graduated ramp
+ * reaches `fill-color` while the layer's default stroke outlines every polygon on top of it. Only
+ * the style layers a sync builds show both at once, so this drives the real `syncLayer` against a
+ * recording stub, the way `tests/add-tile-layer.test.ts` does.
+ */
+describe("Cloud-Native Map import: what the map is told to paint", () => {
+  function recordingMap() {
+    const added: { id: string; type: string; paint?: Record<string, unknown> }[] = [];
+    const map = {
+      getStyle: () => ({ layers: [] }),
+      getLayer: () => undefined,
+      getSource: () => undefined,
+      setLayoutProperty: () => undefined,
+      setPaintProperty: () => undefined,
+      setLayerZoomRange: () => undefined,
+      setFilter: () => undefined,
+      moveLayer: () => undefined,
+      removeLayer: () => undefined,
+      removeSource: () => undefined,
+      addSource: () => undefined,
+      triggerRepaint: () => undefined,
+      addLayer: (spec: { id: string; type: string; paint?: Record<string, unknown> }) => {
+        added.push(spec);
+      },
+    };
+    return { map, added };
+  }
+
+  it("paints hurricane-melissa's damage cells as the ramp and nothing over it", () => {
+    const damage = importCngMap(sample("hurricane-melissa")).project.layers.find(
+      (layer) => layer.id === "damage-h3",
+    )!;
+    const { map, added } = recordingMap();
+
+    syncLayer(map as never, damage);
+
+    const fill = added.find((spec) => spec.type === "fill");
+    assert.ok(fill, "the cells are drawn by a fill style layer");
+    assert.deepEqual(
+      fill.paint?.["fill-color"],
+      vectorFillColorValue(damage.style),
+      "the fill paints the authored ramp",
+    );
+    // The bug this pins: every number above was right and the map still drew solid default blue,
+    // because the line style layer stacked a 2px #1e40af edge on every H3 cell.
+    const line = added.find((spec) => spec.type === "line");
+    assert.equal(line?.paint?.["line-width"], 0, "nothing outlines the cells");
   });
 });
