@@ -1405,9 +1405,9 @@ function parseLabelLayer(layer: RawStyleLayer, warnings: string[]): Partial<Labe
  * than taking the layer's standing fill over whatever lies beneath.
  *
  * The mirror holds too: a style that fills and never strokes — no line layer, no
- * `fill-outline-color`, no circle layer — imports with `strokeWidth: 0`, so the
- * default stroke does not outline every polygon of a layer whose author asked
- * for none.
+ * `fill-outline-color`, no circle layer — imports with `strokeWidth: 0` and
+ * `strokeOpacity: 0`, so neither the stroke nor the fill's 1px hairline
+ * outlines every polygon of a layer whose author asked for none.
  *
  * @param input Parsed style JSON (an object with a `layers` array).
  * @param options Reading context: the zoom a zoom-driven width is read at.
@@ -1575,7 +1575,16 @@ export function parseMapboxStyle(
     // dense polygons (H3 cells, parcels) those outlines cover the fill they frame: the layer reads
     // as solid default blue however the fill itself is painted. `strokeWidth: 0` is how the CIM
     // reader spells a polygon with no stroke, so it is the representation here too.
-    if (!rawLine && !outline && !rawCircle) patch.strokeWidth = 0;
+    if (!rawLine && !outline && !rawCircle) {
+      patch.strokeWidth = 0;
+      // Zero width alone leaves MapLibre's 1px hairline, which `fillPaint` draws in the stroke
+      // colour whenever the stroke is solid and opaque: on small dense polygons that edge covers
+      // most of each cell, so the layer still read as a grid of default-blue rings over a correct
+      // ramp. A transparent stroke is what the renderers already read as none at all — the
+      // hairline, the line layer and a point's outline all go — and is the spelling the CIM reader
+      // gives a polygon whose outline is clear.
+      patch.strokeOpacity = 0;
+    }
     if (builtRules(stackedFill)) applyStackedZoomRange(byType("fill"), patch);
     else applyZoomRange(fill, patch);
   }

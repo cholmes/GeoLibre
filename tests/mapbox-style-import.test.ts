@@ -3210,6 +3210,9 @@ describe("a style that fills and never strokes", () => {
       0,
       "nothing in the style strokes, so the polygons draw edgeless",
     );
+    // Zero width alone leaves the fill's 1px hairline, which `fillPaint` draws in the stroke
+    // colour: a transparent stroke is what takes that away too (see stroke-style.test.ts).
+    assert.equal(result.strokeOpacity, 0);
     assert.equal(result.fillOpacity, 0.8);
     assert.equal(result.vectorStyleMode, "graduated");
   });

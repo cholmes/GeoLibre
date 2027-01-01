@@ -221,6 +221,7 @@ describe("Cloud-Native Map import: the spec's samples", () => {
     // would outline every H3 cell, and at the cells' size on screen those outlines cover the ramp
     // they frame: the layer reads as solid default blue with the fill paint perfectly correct.
     assert.equal(damage.style.strokeWidth, 0);
+    assert.equal(damage.style.strokeOpacity, 0, "nor the fill's own hairline in the stroke colour");
   });
 
   it("imports hurricane-melissa's forecast cone behind its advisory filter", () => {
@@ -1038,5 +1039,13 @@ describe("Cloud-Native Map import: what the map is told to paint", () => {
     // because the line style layer stacked a 2px #1e40af edge on every H3 cell.
     const line = added.find((spec) => spec.type === "line");
     assert.equal(line?.paint?.["line-width"], 0, "nothing outlines the cells");
+    // Nor the fill's own 1px hairline, which a zero-width stroke leaves as the cells' whole
+    // outline: thousands of #1e40af rings at a country-wide zoom, over a correct ramp.
+    assert.equal(fill.paint?.["fill-outline-color"], undefined, "no hairline either");
+    // The circle sub-layer draws only the source's point features, and paints them from the same
+    // ramp with no outline of their own, so nothing it draws is the layer's default blue.
+    const circle = added.find((spec) => spec.type === "circle");
+    assert.deepEqual(circle?.paint?.["circle-color"], vectorFillColorValue(damage.style));
+    assert.equal(circle?.paint?.["circle-stroke-width"], 0);
   });
 });

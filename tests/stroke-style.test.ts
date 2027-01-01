@@ -121,6 +121,21 @@ describe("line opacity, dashes and blur (#3350)", () => {
     );
   });
 
+  it("drops the fill's hairline outline when the stroke is fully transparent", () => {
+    // How an import spells "this style never strokes": with no line to back, the hairline would be
+    // the polygon's whole outline in a stroke colour nothing asked to be seen. On small dense
+    // polygons (H3 cells at a country-wide zoom) that 1px edge covers most of each cell, so the
+    // layer read as a grid of stroke-coloured rings over a correct fill.
+    const invisible = fillPaint(style({ strokeWidth: 0, strokeOpacity: 0 }), 1);
+    assert.equal(invisible["fill-outline-color"], undefined);
+    // A zero width on its own keeps it: QGIS writes 0 for a hairline, and the CIM reader draws an
+    // unoutlined polygon's hairline in its own fill colour.
+    assert.equal(
+      fillPaint(style({ strokeWidth: 0 }), 1)["fill-outline-color"],
+      DEFAULT_LAYER_STYLE.strokeColor,
+    );
+  });
+
   it("fades point outlines with the stroke opacity", () => {
     assert.equal(circlePaint(style({ strokeOpacity: 0.5 }), 0.5)["circle-stroke-opacity"], 0.25);
   });
