@@ -176,6 +176,21 @@ describe("Cloud-Native Map import: the spec's samples", () => {
     assert.equal(carried.license, "CC-BY-4.0");
   });
 
+  it("imports hurricane-melissa's parish boundaries outline-only", () => {
+    const result = importCngMap(sample("hurricane-melissa"));
+    const parishes = result.project.layers.find((layer) => layer.id === "parishes")!;
+
+    // The authored style strokes the parishes and labels them; it never fills them, and the layer
+    // sits in `above-labels` over the damage cells, so a fill would hide the data beneath it.
+    assert.equal(parishes.style.fillOpacity, 0);
+    assert.equal(parishes.style.strokeColor, "#ffffff");
+    assert.equal(parishes.style.strokeWidth, 0.8);
+    assert.equal(parishes.style.strokeWidthUnit, "pixels");
+    assert.equal(parishes.style.strokeOpacity, 0.5);
+    // Nothing went unread: the hollow fill is the authored portrayal, not a loss.
+    assert.equal(hasStatus(result, "parishes", "approximated"), false);
+  });
+
   it("renders us-county-income through its portolan tilejson alternate and says so", () => {
     const result = importCngMap(sample("us-county-income"));
 

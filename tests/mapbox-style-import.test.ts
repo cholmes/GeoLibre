@@ -3072,3 +3072,104 @@ describe("a style layer the publisher switched off", () => {
     );
   });
 });
+
+describe("a style that strokes and never fills", () => {
+  const read = (layers: unknown[]) =>
+    applyMapboxStyleImport(
+      style({ fillOpacity: 0.6, fillColor: "#3b82f6" }),
+      parseMapboxStyle({ layers } as never),
+    );
+
+  /** The Melissa sample's `parishes` portrayal: a boundary line and its labels, no fill. */
+  const boundary = [
+    {
+      id: "parish-line",
+      type: "line",
+      "source-layer": "parishes",
+      paint: { "line-color": "#ffffff", "line-width": 0.8, "line-opacity": 0.5 },
+    },
+    {
+      id: "parish-label",
+      type: "symbol",
+      "source-layer": "parishes",
+      minzoom: 8,
+      layout: { "text-field": ["get", "adm1_name"], "text-size": 12 },
+      paint: { "text-color": "#e8e8e8" },
+    },
+  ];
+
+  it("imports a line-and-label boundary style hollow", () => {
+    const result = read(boundary);
+
+    assert.equal(result.fillOpacity, 0, "nothing in the style fills, so the polygons draw hollow");
+    assert.equal(result.strokeColor, "#ffffff");
+    assert.equal(result.strokeWidth, 0.8);
+    assert.equal(result.strokeOpacity, 0.5);
+    assert.equal(result.labels.enabled, true, "the symbol layer still imports as labels");
+  });
+
+  it("imports a line-only style hollow", () => {
+    const result = read([boundary[0]]);
+
+    assert.equal(result.fillOpacity, 0);
+    assert.equal(result.strokeColor, "#ffffff");
+  });
+
+  it("leaves the fill alone when the style fills as well as strokes", () => {
+    const result = read([
+      {
+        id: "f",
+        type: "fill",
+        "source-layer": "parishes",
+        paint: { "fill-color": "#ff8800", "fill-opacity": 0.5 },
+      },
+      boundary[0],
+    ]);
+
+    assert.equal(result.fillOpacity, 0.5, "the fill layer's own opacity, not hollow");
+    assert.equal(result.fillColor, "#ff8800");
+    assert.equal(result.strokeColor, "#ffffff");
+  });
+
+  it("leaves the fill alone when the style draws points beside the lines", () => {
+    const result = read([
+      { id: "c", type: "circle", "source-layer": "parishes", paint: { "circle-color": "#ff8800" } },
+      boundary[0],
+    ]);
+
+    // `fillOpacity` is a point's own opacity here, so hollowing it would hide the markers.
+    assert.equal(result.fillOpacity, 0.6);
+  });
+
+  it("leaves the fill alone when the style extrudes", () => {
+    const result = read([
+      {
+        id: "e",
+        type: "fill-extrusion",
+        "source-layer": "parishes",
+        paint: { "fill-extrusion-color": "#ff8800", "fill-extrusion-height": 12 },
+      },
+      boundary[0],
+    ]);
+
+    assert.equal(result.fillOpacity, 0.6);
+  });
+
+  it("keeps a fill the author switched off from hollowing the layer", () => {
+    const result = read([
+      {
+        id: "f",
+        type: "fill",
+        "source-layer": "parishes",
+        layout: { visibility: "none" },
+        paint: { "fill-color": "#111111", "fill-opacity": 0.1 },
+      },
+      boundary[0],
+    ]);
+
+    // The hidden-layer gate drops the fill's paint rather than reading it as an authored hollow,
+    // so the layer keeps the fill opacity it came in with — as it does for every other setting a
+    // dropped layer would have carried.
+    assert.equal(result.fillOpacity, 0.6);
+  });
+});

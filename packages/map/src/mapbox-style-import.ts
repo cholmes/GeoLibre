@@ -1386,6 +1386,11 @@ function parseLabelLayer(layer: RawStyleLayer, warnings: string[]): Partial<Labe
  * carries the colour, the upper line is read and the casing reported dropped;
  * see {@link casingPair}.
  *
+ * A style that strokes and never fills — lines, optionally with labels, and no
+ * fill, fill-extrusion or circle layer anywhere in it — imports hollow
+ * (`fillOpacity: 0`), so boundaries published that way draw as outlines rather
+ * than taking the layer's standing fill over whatever lies beneath.
+ *
  * @param input Parsed style JSON (an object with a `layers` array).
  * @param options Reading context: the zoom a zoom-driven width is read at.
  * @returns The recovered {@link LayerStyle} patch, label patch, and warnings.
@@ -1633,6 +1638,18 @@ export function parseMapboxStyle(
     warnings.push(...lineNotes.values());
     if (appliedStackTypes.has("line")) applyStackedZoomRange(byType("line"), patch);
     else applyZoomRange(line, patch);
+    // A style that strokes and never fills — it carries no fill, fill-extrusion or circle layer at
+    // all, the three whose paint reaches `fillOpacity` — is an outline-only portrayal: parish
+    // boundaries drawn over what lies beneath them, say. Nothing in such a style mentions a fill,
+    // so left alone the layer keeps the fill it already had, and one imported onto the defaults
+    // draws an opaque default fill over everything under it. Hollow is how the CIM reader spells
+    // the same polygon (`polygonLook`) and what the built-in "Boundary outline" preset holds, so
+    // `fillOpacity: 0` is the representation, the stroke read above standing on its own.
+    //
+    // The test is what the style *contains*, not what spoke: a fill the author switched off beside
+    // a drawn line leaves the layer's own fill opacity alone, as the hidden-layer gate promises
+    // for every other setting a dropped layer would have carried.
+    if (!rawExtrusion && !rawFill && !rawCircle) patch.fillOpacity = 0;
   }
 
   if (circle) {
