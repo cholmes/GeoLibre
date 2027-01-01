@@ -12,6 +12,7 @@ import {
   type PopupFieldConfig,
 } from "@geolibre/core";
 import { geojsonLayer } from "./helpers/layer-fixtures";
+import { MANUAL_CLASSIFICATION_SCHEME } from "../packages/core/src/color-ramp";
 
 // Loaded after the harness so its CSS imports and Vite globals are handled.
 const { StylePanel } = await import("../apps/geolibre-desktop/src/components/panels/StylePanel");
@@ -531,6 +532,77 @@ describe("StylePanel", () => {
       });
     }
   }
+
+  it("keeps an imported layer's authored classes when its tile samples arrive", () => {
+    // A Cloud-Native Map document states its classes outright, so the style
+    // reader records the `manual` scheme. Without it this panel reclassified
+    // the layer the moment the tile sample landed: an equal-interval ramp over
+    // whatever features had loaded, replacing the authored breaks and colours
+    // with the stored colormap's — live, on a map the author had already
+    // coloured.
+    const authored = [
+      { value: 0, color: "#fff5eb" },
+      { value: 0.25, color: "#fdae6b" },
+      { value: 0.5, color: "#f16913" },
+      { value: 0.75, color: "#d94801" },
+      { value: 1, color: "#7f2704" },
+    ];
+    useAppStore.setState({
+      layers: [
+        geojsonLayer({
+          id: "damage",
+          name: "Damage",
+          type: "vector-tiles",
+          geojson: undefined,
+          source: { type: "vector-tiles", url: "https://e.com/tiles.json", sourceLayer: "data" },
+          metadata: { sourceLayers: ["data"] },
+          style: {
+            ...style0(),
+            vectorStyleMode: "graduated",
+            vectorStyleProperty: "share_damaged",
+            vectorStyleClassCount: 5,
+            vectorStyleColorRamp: "viridis",
+            vectorStyleClassificationScheme: MANUAL_CLASSIFICATION_SCHEME,
+            vectorStyleStops: authored,
+          },
+        }),
+      ],
+      selectedLayerId: "damage",
+    });
+
+    // The tiles the map has drawn are the only sample a tiled layer offers.
+    const sampled = Array.from({ length: 12 }, (_, index) => ({
+      type: "Feature" as const,
+      properties: { share_damaged: index / 100 },
+      geometry: { type: "Point" as const, coordinates: [index, 0] },
+    }));
+    const map = {
+      querySourceFeatures: () => sampled,
+      getSource: () => ({}),
+      on: () => {},
+      off: () => {},
+    };
+    render(
+      createElement(StylePanel, {
+        mapControllerRef: {
+          current: {
+            kind: "maplibre",
+            getMap: () => map,
+            getBasemapStyleLayerIds: () => [],
+          } as never,
+        },
+        onResizeStart: () => {},
+        collapsed: false,
+        onCollapsedChange: () => {},
+      }),
+    );
+
+    // Nothing the panel shows was reclassified, so applying it changes nothing.
+    const apply = screen.getByRole("button", { name: "Apply style type" });
+    if (!(apply as HTMLButtonElement).disabled) fireEvent.click(apply);
+    assert.deepEqual(style("damage").vectorStyleStops, authored);
+    assert.equal(style("damage").vectorStyleClassificationScheme, MANUAL_CLASSIFICATION_SCHEME);
+  });
 
   it("gives one category to values that read the same", () => {
     // MapLibre rejects a color expression that lists a label twice.

@@ -209,6 +209,23 @@ export type GraduatedClassificationScheme =
   | "geometric-interval";
 
 /**
+ * The value `LayerStyle.vectorStyleClassificationScheme` carries when the
+ * breaks on the map were not produced by any of the schemes above: the user
+ * edited them by hand, or a style import recovered them from a document that
+ * stated the classes outright.
+ *
+ * It is a persisted sentinel rather than a scheme. Nothing classifies with it
+ * — {@link createGraduatedClassBreaks} takes the real schemes only — and two
+ * things read it: the legend, which then names no method it cannot vouch for,
+ * and the Style panel, which leaves authored breaks alone instead of
+ * reclassifying them the moment a layer's attribute values arrive.
+ *
+ * It lives here, beside the schemes it stands in for, because it is written
+ * into the project by importers in `@geolibre/map` as well as by the panel.
+ */
+export const MANUAL_CLASSIFICATION_SCHEME = "manual";
+
+/**
  * Builds the class *lower bounds* for a graduated vector renderer.
  *
  * A graduated renderer's stops are lower bounds, not ramp edges: with N stops

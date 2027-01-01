@@ -1,5 +1,6 @@
 import {
   DEFAULT_LAYER_STYLE,
+  MANUAL_CLASSIFICATION_SCHEME,
   normalizeCategorizedStops,
   removeTrailingJsonCommas,
   styleValue,
@@ -39,11 +40,17 @@ export const GRADUATED_CLASSIFICATION_SCHEMES: ReadonlyArray<{
 
 /**
  * The graduated scheme recorded once the user edits, adds or removes a class
- * break by hand, so the legend never names a method that did not produce the
- * breaks on the map. It computes no breaks itself: regenerating from it (a new
- * class count, ramp or attribute) classifies by equal interval.
+ * break by hand — or once a style import recovers breaks a document stated
+ * outright — so the legend never names a method that did not produce the
+ * breaks on the map, and the panel never reclassifies them. It computes no
+ * breaks itself: regenerating from it (a new class count, ramp or attribute)
+ * classifies by equal interval.
+ *
+ * Defined in `@geolibre/core` beside the real schemes, since the style
+ * importers in `@geolibre/map` write it too; re-exported here because this is
+ * where the panel reads its symbology vocabulary from.
  */
-export const MANUAL_CLASSIFICATION_SCHEME = "manual";
+export { MANUAL_CLASSIFICATION_SCHEME };
 
 /**
  * The scheme to compute breaks with for a stored scheme, and the scheme to

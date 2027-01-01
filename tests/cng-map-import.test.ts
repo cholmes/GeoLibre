@@ -196,6 +196,10 @@ describe("Cloud-Native Map import: the spec's samples", () => {
       ],
     );
     assert.equal(damage.style.fillOpacity, 0.8);
+    // The document stated the classes, so no scheme of GeoLibre's produced
+    // them. Recording that keeps the Style panel from reclassifying the layer
+    // into its stored colormap the moment a tile sample arrives.
+    assert.equal(damage.style.vectorStyleClassificationScheme, "manual");
     // What the renderers actually paint: the ramp, not the default blue. The
     // classes are what every GeoLibre graduated layer draws, one colour per
     // class rather than a continuous blend (see vectorColorExpression).

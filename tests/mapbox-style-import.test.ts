@@ -3173,3 +3173,48 @@ describe("a style that strokes and never fills", () => {
     assert.equal(result.fillOpacity, 0.6);
   });
 });
+
+describe("classes a style stated rather than a scheme produced", () => {
+  it("records the manual scheme with recovered graduated stops", () => {
+    const result = parseMapboxStyle({
+      layers: [
+        {
+          id: "cells",
+          type: "fill",
+          "source-layer": "data",
+          paint: {
+            "fill-color": [
+              "interpolate",
+              ["linear"],
+              ["get", "share"],
+              0,
+              "#fff5eb",
+              1,
+              "#7f2704",
+            ],
+          },
+        },
+      ],
+    } as never);
+
+    assert.equal(result.style.vectorStyleMode, "graduated");
+    assert.deepEqual(result.style.vectorStyleStops, [
+      { value: 0, color: "#fff5eb" },
+      { value: 1, color: "#7f2704" },
+    ]);
+    // Nothing classified these breaks, and saying so is what keeps the Style
+    // panel from replacing them with its stored colormap's when the layer's
+    // attribute values arrive.
+    assert.equal(result.style.vectorStyleClassificationScheme, "manual");
+  });
+
+  it("leaves the scheme alone for a style with no classes of its own", () => {
+    const result = parseMapboxStyle({
+      layers: [
+        { id: "cells", type: "fill", "source-layer": "data", paint: { "fill-color": "#ff0000" } },
+      ],
+    } as never);
+
+    assert.equal(result.style.vectorStyleClassificationScheme, undefined);
+  });
+});

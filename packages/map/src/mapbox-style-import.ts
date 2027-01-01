@@ -1,5 +1,6 @@
 import {
   DEFAULT_LAYER_STYLE,
+  MANUAL_CLASSIFICATION_SCHEME,
   VECTOR_COLOR_RAMPS,
   mercatorMetersPerPixelAtZoom0,
   mergeCategorizedStops,
@@ -589,7 +590,19 @@ function applyColorRenderer(parsed: ParsedColor, patch: Partial<Omit<LayerStyle,
   if (parsed.mode) patch.vectorStyleMode = parsed.mode;
   if (parsed.color !== undefined) patch.fillColor = parsed.color;
   if (parsed.property !== undefined) patch.vectorStyleProperty = parsed.property;
-  if (parsed.stops !== undefined) patch.vectorStyleStops = parsed.stops;
+  if (parsed.stops !== undefined) {
+    patch.vectorStyleStops = parsed.stops;
+    // The style stated these classes outright, so no scheme of GeoLibre's
+    // produced them. Saying so is load-bearing rather than cosmetic: the Style
+    // panel reclassifies a graduated layer from its stored scheme, ramp and
+    // class count the moment the layer's attribute values arrive, and a layer
+    // left wearing the default `equal-interval` had its authored breaks and
+    // colours replaced by an equal-interval Viridis ramp over a sample of
+    // whatever had loaded — live on the map. `manual` is the sentinel for
+    // breaks nothing classified, which that pass leaves alone and the legend
+    // names no method for.
+    patch.vectorStyleClassificationScheme = MANUAL_CLASSIFICATION_SCHEME;
+  }
   if (parsed.expression !== undefined) {
     patch.vectorStyleExpression = parsed.expression;
   }
